@@ -890,10 +890,11 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 													return;
 												}
 											}
-											OutputStream outputStream = ftpClient.storeFileStream(fileName);
-											ObjectOutputStream instrumentStream = new ObjectOutputStream(outputStream);
-											instrumentStream.writeObject(((Instrument) synth.getInstrument()));
-											outputStream.close();
+											try (OutputStream outputStream = ftpClient.storeFileStream(fileName);
+												 ObjectOutputStream instrumentStream = new ObjectOutputStream(outputStream)) {
+												instrumentStream.writeObject(((Instrument) synth.getInstrument()));
+												instrumentStream.flush();
+											}
 											ftpClient.completePendingCommand();
 											ftpClient.disconnect();
 										} catch (Exception e) {

@@ -81,10 +81,12 @@ public class SoundContentProvider extends ContentProvider {
 			// make a file that has a string array of all sound names
 			File soundsFile = new File(getContext().getFilesDir(), "sounds");
 			try {
-				ObjectOutputStream outStream = new ObjectOutputStream(new FileOutputStream(soundsFile));
-				ArrayList<String> sounds = getSoundsList();
-
-				outStream.writeObject(sounds);
+				try (FileOutputStream fileOut = new FileOutputStream(soundsFile);
+					 ObjectOutputStream outStream = new ObjectOutputStream(fileOut)) {
+					ArrayList<String> sounds = getSoundsList();
+					outStream.writeObject(sounds);
+					outStream.flush();
+				}
 				ParcelFileDescriptor pfd = ParcelFileDescriptor.open(soundsFile, ParcelFileDescriptor.MODE_READ_ONLY);
 				return pfd;
 			} catch (Exception e) {
