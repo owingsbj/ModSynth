@@ -78,7 +78,6 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.media.AudioManager;
@@ -96,7 +95,10 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
+import androidx.core.graphics.Insets;
+import androidx.core.view.OnApplyWindowInsetsListener;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.TextView;
@@ -182,23 +184,23 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 		// In Desktop mode, a maximize of the window will change the padding.  The
 		// following listener adjusts the padding to compensate
 		View rootLayout = findViewById(R.id.mainLayout);
-		rootLayout.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-			@Override
-			public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-				// 'systemBars' includes the status bar and the desktop caption bar
-				android.graphics.Insets bars = insets.getInsets(
-						WindowInsets.Type.systemBars()
-				);
+		if (rootLayout != null) {
+			ViewCompat.setOnApplyWindowInsetsListener(rootLayout, new OnApplyWindowInsetsListener() {
+				@Override
+				public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
+					// 'systemBars' includes the status bar and the desktop caption bar
+					Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
 
-				// Apply the top inset as padding so your app content
-				// shifts down below the desktop title bar
-				v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+					// Apply the top inset as padding so your app content
+					// shifts down below the desktop title bar
+					v.setPadding(bars.left, bars.top, bars.right, 0);
 
-				// Return 'consume' so the insets aren't passed down to child views
-				// which might cause double-padding
-				return WindowInsets.CONSUMED;
-			}
-		});
+					// Return 'consume' so the insets aren't passed down to child views
+					// which might cause double-padding
+					return WindowInsetsCompat.CONSUMED;
+				}
+			});
+		}
 
 		// Set sustained performance mode (Android 7.0+)
 		if (Build.VERSION.SDK_INT >= 24) {
