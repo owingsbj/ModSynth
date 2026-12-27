@@ -29,6 +29,9 @@ android {
     androidResources {
         noCompress 'sf2', 'mid', 'wav'
     }
+    buildFeatures {
+        buildConfig = true
+    }
 }
 
 dependencies {
