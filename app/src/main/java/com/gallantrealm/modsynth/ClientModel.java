@@ -712,23 +712,18 @@ public class ClientModel {
 	}
 
 	private void serializeObject(Object object, OutputStream os) throws Exception {
-		ObjectOutputStream outStream = new ObjectOutputStream(os);
-		try {
+		try (OutputStream rawOut = os;
+			 ObjectOutputStream outStream = new ObjectOutputStream(rawOut)) {
 			outStream.writeObject(object);
-		} finally {
-			outStream.close();
+			outStream.flush();
 		}
 	}
 
 	private Object deserializeObject(InputStream is) throws Exception {
-		Object object = null;
-		ObjectInputStream inStream = new ObjectInputStream(is);
-		try {
-			object = inStream.readObject();
-		} finally {
-			inStream.close();
+		try (InputStream rawIn = is;
+			 ObjectInputStream inStream = new ObjectInputStream(rawIn)) {
+			return inStream.readObject();
 		}
-		return object;
 	}
 
 	public void addClientModelChangedListener(ClientModelChangedListener listener) {
