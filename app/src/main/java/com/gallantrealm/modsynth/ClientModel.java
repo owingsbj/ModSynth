@@ -4,6 +4,7 @@ import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -572,7 +573,7 @@ public class ClientModel {
 		return null;
 	}
 
-	public Object loadObject(String fileName) {
+	public Object loadObject(String fileName) throws Exception {
 		return loadObject(fileName, false);
 	}
 
@@ -582,39 +583,45 @@ public class ClientModel {
 	 * @param fileName
 	 * @return
 	 */
-	public Object loadObject(String fileName, boolean external) {
-		Object object = null;
+	public Object loadObject(String fileName, boolean external) throws Exception {
 		if (fileName.startsWith("file:")) { // via an external url
-			try {
-				File file = new File(fileName.substring(7));
-				object = deserializeObject(new FileInputStream(file));
-			} catch (Exception e) {
-			}
-		} else { // within the application
-			if (external && getContext().getExternalFilesDir(null) != null) { // external file
+			File file = new File(fileName.substring(7));
+			return deserializeObject(new FileInputStream(file));
+		}
+		Exception lastException = null;
+		if (external && getContext().getExternalFilesDir(null) != null) { // external file
+			File file = new File(getContext().getExternalFilesDir(null), fileName);
+			if (file.exists()) {
 				try {
-					File file = new File(getContext().getExternalFilesDir(null), fileName);
-					object = deserializeObject(new FileInputStream(file));
+					return deserializeObject(new FileInputStream(file));
 				} catch (Exception e) {
-				}
-			}
-			if (object == null) { // internal file
-				try {
-					File file = new File(getContext().getFilesDir(), fileName);
-					object = deserializeObject(new FileInputStream(file));
-				} catch (Exception e) {
-				}
-			}
-			// if file not found, it is a built-in. so try asset
-			if (object == null) {
-				try {
-					InputStream is = context.getAssets().open(fileName.trim());
-					object = deserializeObject(is);
-				} catch (Exception e) {
+					Log.e("ClientModel", "Failed to load object from external file: " + fileName, e);
+					lastException = e;
 				}
 			}
 		}
-		return object;
+		File internalFile = new File(getContext().getFilesDir(), fileName);
+		if (internalFile.exists()) { // internal file
+			try {
+				return deserializeObject(new FileInputStream(internalFile));
+			} catch (Exception e) {
+				Log.e("ClientModel", "Failed to load object from internal file: " + fileName, e);
+				lastException = e;
+			}
+		}
+		// if file not found, it is a built-in. so try asset
+		try {
+			InputStream is = context.getAssets().open(fileName.trim());
+			return deserializeObject(is);
+		} catch (FileNotFoundException e) {
+			if (lastException != null) {
+				throw lastException;
+			}
+			throw e;
+		} catch (Exception e) {
+			Log.e("ClientModel", "Failed to load object from asset: " + fileName, e);
+			throw e;
+		}
 	}
 
 	public void deleteObject(String fileName) {
@@ -642,25 +649,27 @@ public class ClientModel {
 	/**
 	 * Saves an object to app-local files. The object needs to be serializable
 	 */
-	public void saveObject(Object object, String fileName, boolean external) {
-		boolean saved = false;
+	public void saveObject(Object object, String fileName, boolean external) throws Exception {
+		Exception externalException = null;
 		if (external && getContext().getExternalFilesDir(null) != null) {
 			try {
 				File file = new File(getContext().getExternalFilesDir(null), fileName);
 				saveObjectAtomically(object, file);
-				saved = true;
+				return;
 			} catch (Exception e) {
-				e.printStackTrace();
+				Log.e("ClientModel", "Failed to save object to external file: " + fileName, e);
+				externalException = e;
 			}
 		}
-		if (!saved) {
-			try {
-				File file = new File(getContext().getFilesDir(), fileName);
-				saveObjectAtomically(object, file);
-				saved = true;
-			} catch (Exception e) {
-				e.printStackTrace();
+		try {
+			File file = new File(getContext().getFilesDir(), fileName);
+			saveObjectAtomically(object, file);
+		} catch (Exception e) {
+			Log.e("ClientModel", "Failed to save object to internal file: " + fileName, e);
+			if (externalException != null) {
+				e.addSuppressed(externalException);
 			}
+			throw e;
 		}
 	}
 

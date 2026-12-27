@@ -842,18 +842,25 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 						return;
 					}
 					clientModel.setContext(MainActivity.this);
-					synchronized (instrument) {
-						clientModel.saveObject(instrument, soundName + ".modsynth", true);
-						instrument.clearDirty();
+					try {
+						synchronized (instrument) {
+							clientModel.saveObject(instrument, soundName + ".modsynth", true);
+							instrument.clearDirty();
+						}
+						Log.d("MainActivity", "Saved sound as " + soundName + ".modsynth");
+
+						// Uncomment to save for update
+						// clientModel.exportObject(sound, soundName + ".modsynth");
+
+						soundSelector.setText(soundName);
+						ClientModel.getClientModel().setInstrumentName(soundName);
+						ClientModel.getClientModel().savePreferences();
+					} catch (Throwable t) {
+						Log.e("MainActivity", "Failed to save sound as " + soundName + ".modsynth", t);
+						MessageDialog saveMsg = new MessageDialog(MainActivity.this, "Save",
+								soundName + " could not be saved.", new String[] { "OK" });
+						saveMsg.show();
 					}
-					Log.d("MainActivity", "Saved sound as " + soundName + ".modsynth");
-
-					// Uncomment to save for update
-					// clientModel.exportObject(sound, soundName + ".modsynth");
-
-					soundSelector.setText(soundName);
-					ClientModel.getClientModel().setInstrumentName(soundName);
-					ClientModel.getClientModel().savePreferences();
 				}
 				if (clientModel.isGoggleDogPass() && promptForName.getButtonPressed() == 1) {
 					final MessageDialog verifyUpload = new MessageDialog(MainActivity.this, "Share",
@@ -982,7 +989,11 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 
 				Instrument sound = null;
 				if (soundName.startsWith("file://")) { // playing a sent sound
-					sound = (Instrument) clientModel.loadObject(soundName, true);
+					try {
+						sound = (Instrument) clientModel.loadObject(soundName, true);
+					} catch (Exception e) {
+						Log.e("MainActivity", "Failed to load sound from URI: " + soundName, e);
+					}
 				} else if (soundName.startsWith("BuiltIn/")) {
 					try {
 						String filename = soundName.substring("BuiltIn/".length()).trim();
@@ -1023,8 +1034,12 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 						e.printStackTrace();
 					}
 				} else {
-					String fileName = soundName + ".modsynth";
-					sound = (Instrument) clientModel.loadObject(fileName, true);
+					try {
+						String fileName = soundName + ".modsynth";
+						sound = (Instrument) clientModel.loadObject(fileName, true);
+					} catch (Exception e) {
+						Log.e("MainActivity", "Failed to load sound: " + soundName, e);
+					}
 				}
 				final Instrument newsound = sound;
 				MainActivity.this.runOnUiThread(new Runnable() {

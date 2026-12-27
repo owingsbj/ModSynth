@@ -150,7 +150,11 @@ public class ModSynthMidiService extends MidiDeviceService {
         Log.d("ModSynthMidiService", ">>loadInstrument: " + soundName);
             Instrument sound = null;
             if (soundName.startsWith("file://")) { // playing a sent sound
-                sound = (Instrument) clientModel.loadObject(soundName, true);
+                try {
+                    sound = (Instrument) clientModel.loadObject(soundName, true);
+                } catch (Exception e) {
+                    Log.e("ModSynthMidiService", "Failed to load sound from URI: " + soundName, e);
+                }
             } else if (soundName.startsWith("BuiltIn/")) {
                 try {
                     String filename = soundName.substring("BuiltIn/".length()).trim();
@@ -163,8 +167,12 @@ public class ModSynthMidiService extends MidiDeviceService {
                     e.printStackTrace();
                 }
             } else {
-                String fileName = soundName + ".modsynth";
-                sound = (Instrument) clientModel.loadObject(fileName, true);
+                try {
+                    String fileName = soundName + ".modsynth";
+                    sound = (Instrument) clientModel.loadObject(fileName, true);
+                } catch (Exception e) {
+                    Log.e("ModSynthMidiService", "Failed to load sound: " + soundName, e);
+                }
             }
             if (sound == null) {
                 String msg = soundName + " " + Translator.getTranslator().translate("could not be loaded.");
