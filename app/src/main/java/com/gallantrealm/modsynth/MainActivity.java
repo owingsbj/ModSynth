@@ -1107,7 +1107,7 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					}
 					Log.d("MainActivity", "Deleted sound " + soundName + ".modsynth");
 					loadInstrument("BuiltIn/Basic");
-					ClientModel.getClientModel().setInstrumentName(soundName);
+					ClientModel.getClientModel().setInstrumentName("BuiltIn/Basic");
 					ClientModel.getClientModel().savePreferences();
 					if (lastSelectedModView != null) {
 						lastSelectedModView.setVisibility(View.GONE);
