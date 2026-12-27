@@ -58,7 +58,7 @@ public class InstrumentSelectorDialog extends FileSelectorDialog {
 						if (filename.indexOf(".modsynth") > 0 && filename.indexOf("gallant") < 0) {
 							int synthpos = filename.indexOf(".modsynth");
 							if (synthpos >= 0) {
-								String name = filename.substring(0, synthpos).trim();
+								String name = filename.substring(0, synthpos);
 								fileNames.add(name);
 							}
 						}

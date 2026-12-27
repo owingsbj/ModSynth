@@ -563,7 +563,7 @@ public class ClientModel {
 					if (filename.startsWith(prefix) && filename.endsWith(suffix) && filename.indexOf("gallant") < 0) {
 						int synthpos = filename.indexOf(".modsynth");
 						if (synthpos >= 0) {
-							String name = filename.substring(0, synthpos).trim();
+							String name = filename.substring(0, synthpos);
 							return name;
 						}
 					}

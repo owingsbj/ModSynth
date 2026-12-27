@@ -835,7 +835,21 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 			@Override
 			public void onDismiss(DialogInterface dialog) {
 				Log.d("MainActivity", "saveInstrument: button pressed = " + promptForName.getButtonPressed());
-				final String soundName = promptForName.getValue();
+				final String rawSoundName = promptForName.getValue();
+				final String soundName = rawSoundName != null ? rawSoundName.trim() : "";
+				if (promptForName.getButtonPressed() == 0
+						|| (clientModel.isGoggleDogPass() && promptForName.getButtonPressed() == 1)) {
+					if (soundName.isEmpty()) {
+						new MessageDialog(MainActivity.this, "Save",
+								"Instrument name cannot be empty.", new String[] { "OK" }).show();
+						return;
+					}
+					if (soundName.contains("/") || soundName.contains("\\")) {
+						new MessageDialog(MainActivity.this, "Save",
+								"Instrument name cannot contain / or \\.", new String[] { "OK" }).show();
+						return;
+					}
+				}
 				if (promptForName.getButtonPressed() == 0) {
 					Instrument instrument = synth != null ? (Instrument) synth.getInstrument() : null;
 					if (instrument == null) {
