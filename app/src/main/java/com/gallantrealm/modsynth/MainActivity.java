@@ -2,6 +2,7 @@ package com.gallantrealm.modsynth;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -836,10 +837,14 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 				Log.d("MainActivity", "saveInstrument: button pressed = " + promptForName.getButtonPressed());
 				final String soundName = promptForName.getValue();
 				if (promptForName.getButtonPressed() == 0) {
+					Instrument instrument = synth != null ? (Instrument) synth.getInstrument() : null;
+					if (instrument == null) {
+						return;
+					}
 					clientModel.setContext(MainActivity.this);
-					clientModel.saveObject(((Instrument) synth.getInstrument()), soundName + ".modsynth", true);
-					if (synth != null && ((Instrument) synth.getInstrument()) != null) {
-						((Instrument) synth.getInstrument()).clearDirty();
+					synchronized (instrument) {
+						clientModel.saveObject(instrument, soundName + ".modsynth", true);
+						instrument.clearDirty();
 					}
 					Log.d("MainActivity", "Saved sound as " + soundName + ".modsynth");
 
@@ -858,9 +863,22 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					verifyUpload.setOnDismissListener(new OnDismissListener() {
 						public void onDismiss(DialogInterface dialog) {
 							if (verifyUpload.getButtonPressed() == 0) {
+								final Instrument instrument = synth != null ? (Instrument) synth.getInstrument() : null;
+								if (instrument == null) {
+									return;
+								}
 								Thread shareThread = new Thread() {
 									public void run() {
 										try {
+											byte[] instrumentData;
+											synchronized (instrument) {
+												try (ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
+													 ObjectOutputStream instrumentStream = new ObjectOutputStream(byteOut)) {
+													instrumentStream.writeObject(instrument);
+													instrumentStream.flush();
+													instrumentData = byteOut.toByteArray();
+												}
+											}
 											FTPClient ftpClient = new FTPClient();
 											ftpClient.connect("gallantrealm.com");
 											ftpClient.enterLocalPassiveMode();
@@ -890,10 +908,9 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 													return;
 												}
 											}
-											try (OutputStream outputStream = ftpClient.storeFileStream(fileName);
-												 ObjectOutputStream instrumentStream = new ObjectOutputStream(outputStream)) {
-												instrumentStream.writeObject(((Instrument) synth.getInstrument()));
-												instrumentStream.flush();
+											try (OutputStream outputStream = ftpClient.storeFileStream(fileName)) {
+												outputStream.write(instrumentData);
+												outputStream.flush();
 											}
 											ftpClient.completePendingCommand();
 											ftpClient.disconnect();
@@ -928,7 +945,14 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 	public void sendSound() {
 		final String soundName = soundSelector.getText().toString();
 		try {
-			File file = clientModel.exportObject(((Instrument) synth.getInstrument()), soundName + ".modsynth");
+			Instrument instrument = synth != null ? (Instrument) synth.getInstrument() : null;
+			if (instrument == null) {
+				return;
+			}
+			File file;
+			synchronized (instrument) {
+				file = clientModel.exportObject(instrument, soundName + ".modsynth");
+			}
 			Log.d("MainActivity", "Exported sound as " + soundName + ".modsynth");
 
 			Intent intent = new Intent(Intent.ACTION_SEND);
