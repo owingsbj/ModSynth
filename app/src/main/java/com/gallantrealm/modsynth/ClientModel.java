@@ -5,6 +5,7 @@ import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
@@ -646,10 +647,7 @@ public class ClientModel {
 		if (external && getContext().getExternalFilesDir(null) != null) {
 			try {
 				File file = new File(getContext().getExternalFilesDir(null), fileName);
-				if (file.exists()) {
-					file.delete();
-				}
-				serializeObject(object, new FileOutputStream(file));
+				saveObjectAtomically(object, file);
 				saved = true;
 			} catch (Exception e) {
 				e.printStackTrace();
@@ -658,13 +656,35 @@ public class ClientModel {
 		if (!saved) {
 			try {
 				File file = new File(getContext().getFilesDir(), fileName);
-				if (file.exists()) {
-					file.delete();
-				}
-				serializeObject(object, new FileOutputStream(file));
+				saveObjectAtomically(object, file);
 				saved = true;
 			} catch (Exception e) {
 				e.printStackTrace();
+			}
+		}
+	}
+
+	private void saveObjectAtomically(Object object, File targetFile) throws Exception {
+		File parentDir = targetFile.getParentFile();
+		if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs() && !parentDir.exists()) {
+			throw new IOException("Failed to create directory " + parentDir);
+		}
+		File tempFile = File.createTempFile("tmp_", ".tmp", parentDir);
+		boolean moved = false;
+		try {
+			try (FileOutputStream fos = new FileOutputStream(tempFile);
+				 ObjectOutputStream outStream = new ObjectOutputStream(fos)) {
+				outStream.writeObject(object);
+				outStream.flush();
+				fos.getFD().sync();
+			}
+			if (!tempFile.renameTo(targetFile)) {
+				throw new IOException("Failed to rename temp file to " + targetFile);
+			}
+			moved = true;
+		} finally {
+			if (!moved && tempFile.exists()) {
+				tempFile.delete();
 			}
 		}
 	}
