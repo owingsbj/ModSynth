@@ -259,6 +259,9 @@ public class Instrument extends AbstractInstrument {
 
 	public boolean isSounding() {
 		if (initialized) {
+			if (keyboardModule == null) {
+				return true;  // assume always sounding for headless
+			}
 			for (int m = 0; m < modules.size(); m++) {
 				if (modules.get(m).isSounding()) {
 					return true;
