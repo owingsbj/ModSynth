@@ -15,6 +15,22 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions "market"
+    productFlavors {
+        google {
+            dimension "market"
+            buildConfigField "int", "MARKET", "1"
+        }
+        amazon {
+            dimension "market"
+            buildConfigField "int", "MARKET", "2"
+        }
+        free {
+            dimension "market"
+            buildConfigField "int", "MARKET", "3"
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false

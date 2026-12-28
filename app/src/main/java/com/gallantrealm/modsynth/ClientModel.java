@@ -61,7 +61,7 @@ public class ClientModel {
 	public static final int AMAZON = 2;
 	public static final int FREEVERSION = 3;
 
-	public static final int market = GOOGLE;
+	public static final int market = BuildConfig.MARKET;
 
 	private static ClientModel clientModel;
 
@@ -263,13 +263,7 @@ public class ClientModel {
 	}
 
 	public boolean isFullVersion() {
-		try {
-			return fullVersion // actually marked a full version
-					|| (!isGoogle() && !isAmazon()) // is not a market that supports in-app purchase
-			;
-		} catch (Exception e) { // a problem figuring out above
-			return true; // free!
-		}
+		return fullVersion;
 	}
 
 	static final int RC_REQUEST = 10001;
