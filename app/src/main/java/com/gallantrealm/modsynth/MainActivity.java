@@ -99,7 +99,9 @@ import android.view.ViewGroup;
 import androidx.core.graphics.Insets;
 import androidx.core.view.OnApplyWindowInsetsListener;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.TextView;
@@ -172,29 +174,23 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 
 		setContentView(R.layout.synth_screen);
 
-		getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE
-				// Set the content to appear under the system bars so that the
-				// content doesn't resize when the system bars hide and show.
-				| View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-				| View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-				| View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-				// Hide the nav bar and status bar
-				| View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-				| View.SYSTEM_UI_FLAG_FULLSCREEN);
+		// Lay out edge-to-edge and hide the status and navigation bars for immersive mode.
+		WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+		hideSystemBars();
 
-		// In Desktop mode, a maximize of the window will change the padding.  The
-		// following listener adjusts the padding to compensate
+		// In Desktop mode, a maximize of the window will change the caption bar inset.
+		// Only apply captionBar and displayCutout insets so hidden system bars don't leave
+		// empty background-only margins around the synth UI.
 		View rootLayout = findViewById(R.id.mainLayout);
 		if (rootLayout != null) {
 			ViewCompat.setOnApplyWindowInsetsListener(rootLayout, new OnApplyWindowInsetsListener() {
 				@Override
 				public WindowInsetsCompat onApplyWindowInsets(View v, WindowInsetsCompat insets) {
-					// 'systemBars' includes the status bar and the desktop caption bar
-					Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+					Insets safeInsets = insets.getInsets(
+							WindowInsetsCompat.Type.captionBar()
+									| WindowInsetsCompat.Type.displayCutout());
 
-					// Apply the top inset as padding so your app content
-					// shifts down below the desktop title bar
-					v.setPadding(bars.left, bars.top, bars.right, 0);
+					v.setPadding(safeInsets.left, safeInsets.top, safeInsets.right, 0);
 
 					// Return 'consume' so the insets aren't passed down to child views
 					// which might cause double-padding
@@ -1458,18 +1454,19 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 		Log.d("MainActivity", "<<onPause");
 	}
 
+	private void hideSystemBars() {
+		WindowInsetsControllerCompat controller =
+				WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+		controller.setSystemBarsBehavior(
+				WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+		controller.hide(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars());
+	}
+
 	@Override
 	public void onWindowFocusChanged(boolean hasFocus) {
+		super.onWindowFocusChanged(hasFocus);
 		if (hasFocus) {
-			getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE
-					// Set the content to appear under the system bars so that the
-					// content doesn't resize when the system bars hide and show.
-					| View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-					| View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-					| View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-					// Hide the nav bar and status bar
-					| View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-					| View.SYSTEM_UI_FLAG_FULLSCREEN);
+			hideSystemBars();
 		}
 	}
 
