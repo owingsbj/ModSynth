@@ -284,6 +284,7 @@ public class ClientModel {
 								public void run() {
 									setFullVersion(true);
 									savePreferences();
+									fireClientModelChanged(ClientModelChangedEvent.EVENT_TYPE_FULLVERSION_CHANGED);
 									Purchase purchase = purchases.get(0);
 									AcknowledgePurchaseParams acknowledgePurchaseParams =
 							                AcknowledgePurchaseParams.newBuilder()
@@ -295,7 +296,7 @@ public class ClientModel {
 										}
 									});
 									if (context != null) {
-										new MessageDialog(context, "Purchase Success", "Thanks for purchasing!  Restart the app to enable all features.", null).show();
+										new MessageDialog(context, "Purchase Success", "Thanks for purchasing!  All features are now enabled.", null).show();
 									}
 								}
 							});
@@ -304,8 +305,9 @@ public class ClientModel {
 								public void run() {
 									setFullVersion(true);
 									savePreferences();
+									fireClientModelChanged(ClientModelChangedEvent.EVENT_TYPE_FULLVERSION_CHANGED);
 									if (context != null) {
-										new MessageDialog(context, "Purchase Success", "You already own the full version!  Restart the app to enable all features.", null).show();
+										new MessageDialog(context, "Purchase Success", "You already own the full version!  All features are now enabled.", null).show();
 									}
 								}
 							});

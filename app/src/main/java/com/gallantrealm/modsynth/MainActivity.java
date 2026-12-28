@@ -512,6 +512,7 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 		if (instrumentSectoriDialog != null) {
 			instrumentSectoriDialog.dismiss();
 		}
+		clientModel.removeClientModelChangedListener(this);
 		midi.terminate();
 		midi = null;
 		synth.stop();
@@ -1680,9 +1681,18 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 	@Override
 	public void clientModelChanged(ClientModelChangedEvent event) {
 		if (event.getEventType() == ClientModelChangedEvent.EVENT_TYPE_FULLVERSION_CHANGED) {
-			if (clientModel.isFullVersion()) {
-				fullVersionButton.setVisibility(View.GONE);
-			}
+			runOnUiThread(new Runnable() {
+				@Override
+				public void run() {
+					if (clientModel.isFullVersion()) {
+						fullVersionButton.setVisibility(View.GONE);
+						recordButton.setVisibility(View.VISIBLE);
+						if (synth != null && synth.getInstrument() != null) {
+							updateControls();
+						}
+					}
+				}
+			});
 		}
 	}
 
