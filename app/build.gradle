@@ -3,14 +3,14 @@ plugins {
 }
 
 android {
-    compileSdk 36
+    compileSdk 37
 
     defaultConfig {
         applicationId "com.gallantrealm.modsynth"
         minSdk 23
-        targetSdk 36
-        versionCode 803
-        versionName '8.03'
+        targetSdk 37
+        versionCode 804
+        versionName '8.04'
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
