@@ -131,8 +131,10 @@ public class InstrumentSelectorDialog extends FileSelectorDialog {
 					ftpClient.login(userid, password);
 					ftpClient.setFileType(FTP.BINARY_FILE_TYPE);
 					ftpClient.setKeepAlive(true);
+					System.out.println("CONNECTED");
 					return;
 				} catch (Exception e) {
+					e.printStackTrace();
 					if (retries >= 4) {
 						e.printStackTrace();
 						return;

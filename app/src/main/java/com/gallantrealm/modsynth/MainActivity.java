@@ -900,7 +900,7 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 											FTPClient ftpClient = new FTPClient();
 											ftpClient.connect("gallantrealm.com");
 											ftpClient.enterLocalPassiveMode();
-											ftpClient.login("modsynth@gallantrealm.com", "A23R3&8C");
+											ftpClient.login("modsynth", "A23R3&8C");
 											ftpClient.setFileType(FTP.BINARY_FILE_TYPE);
 											ftpClient.setKeepAlive(true);
 											ftpClient.changeWorkingDirectory("/ModSynth");
@@ -1021,7 +1021,7 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 						FTPClient ftpClient = new FTPClient();
 						ftpClient.connect("gallantrealm.com");
 						ftpClient.enterLocalPassiveMode();
-						ftpClient.login("modsynth@gallantrealm.com", "A23R3&8C");
+						ftpClient.login("modsynth", "A23R3&8C");
 						ftpClient.setFileType(FTP.BINARY_FILE_TYPE);
 						ftpClient.setKeepAlive(true);
 						ftpClient.changeWorkingDirectory("/ModSynth");
@@ -1119,8 +1119,8 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 
 	public void selectInstrument() {
 		if (instrumentSectoriDialog == null) {
-			instrumentSectoriDialog = new InstrumentSelectorDialog(MainActivity.this, "ftp.gallantrealm.com",
-					"modsynth@gallantrealm.com", "A23R3&8C", ".modsynth");
+			instrumentSectoriDialog = new InstrumentSelectorDialog(MainActivity.this, "gallantrealm.com",
+					"modsynth", "A23R3&8C", ".modsynth");
 		}
 		instrumentSectoriDialog.show("", new FileSelectorDialog.SelectionListener() {
 			public void onFileselected(final String filename) {
