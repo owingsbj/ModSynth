@@ -40,9 +40,13 @@ public class Envelope extends Module {
 
 	public static final float HIGHEST = 1.0f;
 	public static final float LOWEST = 0.0f;
+	private static final float SOUNDING_THRESHOLD = 0.0001f;
+	private static final int RELEASE_TAIL_TICKS = 300; // ms at ENVELOPE_RATE so ModGraph renders final 0.0
 
 	private transient Phase[] envPhase;
 	private transient float[] envTime;
+	private transient boolean[] releasing;
+	private transient int[] quietTicks;
 
 	@Override
 	public int getInputCount() {
@@ -74,6 +78,8 @@ public class Envelope extends Module {
 		super.initialize(voices, sampleRate);
 		envPhase = new Phase[voices];
 		envTime = new float[voices];
+		releasing = new boolean[voices];
+		quietTicks = new int[voices];
 		if (delayCC == null) {
 			delayCC = new CC();
 		}
@@ -112,6 +118,8 @@ public class Envelope extends Module {
 		float fsustain = (float) sustain;
 		float frelease = (float) release;
 		if (input1 != null && input1.value[voice] > 0.0) {
+			releasing[voice] = false;
+			quietTicks[voice] = 0;
 			float highest;
 			if (velocitySensitive) {
 				highest = input1.value[voice];
@@ -172,6 +180,7 @@ public class Envelope extends Module {
 					envPhase[voice] = Phase.RELEASED;
 				}
 			}
+			boolean wasAboveThreshold = output1.value[voice] > SOUNDING_THRESHOLD;
 			if (envPhase[voice] == Phase.RELEASED) {
 				if (slopeType == null || slopeType == SlopeType.LINEAR) {
 					output1.value[voice] = Math.max(LOWEST, output1.value[voice] - DECAY_FACTOR / (frelease + DECAY_FACTOR));
@@ -179,7 +188,31 @@ public class Envelope extends Module {
 					output1.value[voice] = (LOWEST * (1.0f - frelease) + ASYM_WEIGHT * output1.value[voice] * frelease) / (1.0f - frelease + ASYM_WEIGHT * frelease);
 				}
 			}
+			boolean decaying = !(slopeType == SlopeType.ASYMPTOTIC && release >= 1.0);
+			if (envPhase[voice] == Phase.HOLDING || (decaying && (wasAboveThreshold || output1.value[voice] > SOUNDING_THRESHOLD))) {
+				releasing[voice] = true;
+				quietTicks[voice] = 0;
+			} else if (releasing[voice]) {
+				quietTicks[voice] += 1;
+				if (quietTicks[voice] >= RELEASE_TAIL_TICKS) {
+					releasing[voice] = false;
+					quietTicks[voice] = 0;
+				}
+			}
 		}
+	}
+
+	@Override
+	public boolean isSounding() {
+		if (releasing == null) {
+			return false;
+		}
+		for (int i = 0; i < releasing.length; i++) {
+			if (releasing[i]) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override
