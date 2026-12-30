@@ -80,6 +80,7 @@ public class Keyboard extends Module {
 		boolean retrigger = (voices == 0 && velocity > 0.0f && (pressed[voice] || damped[voice]));
 		lastNote[voice] = note;
 		voicePlaying[voice] = true;
+		voicePressOrder[voice] = ++pressCounter;
 		preLevel[voice] = frequencyToPitch(noteToFrequency(note, key, 0, 0)) + Settings.tuningCents / 100.0f / 100.0f;
 		pressed[voice] = true;
 		noteForVoice[voice] = note;
@@ -137,6 +138,7 @@ public class Keyboard extends Module {
 		}
 		pressed[voice] = false;
 		voicePlaying[voice] = false;
+		voiceReleaseOrder[voice] = ++releaseCounter;
 		justReleased[voice] = true;
 	}
 	
@@ -163,10 +165,13 @@ public class Keyboard extends Module {
 
 	private transient int[] lastNote;
 	private transient boolean[] voicePlaying;
-	private transient int nextVoice;
+	private transient long[] voicePressOrder;
+	private transient long pressCounter;
+	private transient long[] voiceReleaseOrder;
+	private transient long releaseCounter;
 
 	/**
-	 * Returns either the quietest voice, or the voice that last played the note
+	 * Returns the voice that last played the note, the oldest released voice, or the oldest pressed voice
 	 */
 	public int getVoice(int note) {
 		if (voices <= 1) {
@@ -178,16 +183,28 @@ public class Keyboard extends Module {
 				return v;
 			}
 		}
-		// use the next voice not playing
-		for (int i = 0; i < voices; i++) {
-			nextVoice = (nextVoice + 1) % voices;
-			if (!voicePlaying[nextVoice]) {
-				return nextVoice;
+		// use the oldest released (or never-used) voice not playing
+		int oldestFreeVoice = -1;
+		long oldestReleaseOrder = Long.MAX_VALUE;
+		for (int v = 0; v < voices; v++) {
+			if (!voicePlaying[v] && voiceReleaseOrder[v] < oldestReleaseOrder) {
+				oldestReleaseOrder = voiceReleaseOrder[v];
+				oldestFreeVoice = v;
 			}
 		}
-		// if all voices playing, steal a voice
-		nextVoice = (nextVoice + 1) % voices;
-		return nextVoice;
+		if (oldestFreeVoice >= 0) {
+			return oldestFreeVoice;
+		}
+		// if all voices playing, steal the oldest pressed voice
+		int oldestVoice = 0;
+		long oldestOrder = voicePressOrder[0];
+		for (int v = 1; v < voices; v++) {
+			if (voicePressOrder[v] < oldestOrder) {
+				oldestOrder = voicePressOrder[v];
+				oldestVoice = v;
+			}
+		}
+		return oldestVoice;
 	}
 
 	public int getLastNoteForVoice(int voice) {
@@ -341,6 +358,10 @@ public class Keyboard extends Module {
 		noteForVoice = new int[voices];
 		lastNote = new int[voices];
 		voicePlaying = new boolean[voices];
+		voicePressOrder = new long[voices];
+		pressCounter = 0;
+		voiceReleaseOrder = new long[voices];
+		releaseCounter = 0;
 		if (portamentoCC == null) {
 			portamentoCC = new CC();
 		}
