@@ -36,6 +36,8 @@ public class Keyboard extends Module {
 	private transient int[] noteForVoice;
 	public transient boolean sliding; // used to determine when to apply legato
 	public transient float[] noteVelocities;
+	private transient int[] pressedNotes;
+	private transient int pressedNoteCount;
 
 	@Override
 	public int getInputCount() {
@@ -68,8 +70,14 @@ public class Keyboard extends Module {
 			sliding = false;
 		}
 		noteVelocities[note] = velocity;
+		if (velocity > 0.0f) {
+			pushPressedNote(note);
+		} else {
+			removePressedNote(note);
+		}
 		int voice = getVoice(note);
 		//System.out.println("Press: note " + note + " voice " + voice + " velociy " + velocity);
+		boolean retrigger = (voices == 0 && velocity > 0.0f && (pressed[voice] || damped[voice]));
 		lastNote[voice] = note;
 		voicePlaying[voice] = true;
 		preLevel[voice] = frequencyToPitch(noteToFrequency(note, key, 0, 0)) + Settings.tuningCents / 100.0f / 100.0f;
@@ -79,13 +87,45 @@ public class Keyboard extends Module {
 		pressedVelocity[voice] = velocity;
 		pressure[voice] = velocity;
 		smoothPressure[voice] = velocity;
+		if (retrigger) {
+			justReleased[voice] = true; // need at least one envelope cycle at zero to retrigger
+		}
+	}
+
+	private void pushPressedNote(int note) {
+		removePressedNote(note);
+		if (pressedNoteCount < pressedNotes.length) {
+			pressedNotes[pressedNoteCount++] = note;
+		}
+	}
+
+	private void removePressedNote(int note) {
+		for (int i = 0; i < pressedNoteCount; i++) {
+			if (pressedNotes[i] == note) {
+				System.arraycopy(pressedNotes, i + 1, pressedNotes, i, pressedNoteCount - i - 1);
+				pressedNoteCount--;
+				return;
+			}
+		}
 	}
 
 	public void noteRelease(int note) {
 		noteVelocities[note] = 0.0f;
+		removePressedNote(note);
 		if (!isPlaying(note)) {
 			//System.out.println("Release: note " + note + " voice stolen");
 			return; // stolen
+		}
+		if (voices <= 1) {
+			// mono/legato: shift to play the most recently pressed note still held
+			// (mono retriggers inside notePress; legato keeps the gate high)
+			for (int i = pressedNoteCount - 1; i >= 0; i--) {
+				int lastPressed = pressedNotes[i];
+				if (noteVelocities[lastPressed] > 0.0f) {
+					notePress(lastPressed, noteVelocities[lastPressed]);
+					return;
+				}
+			}
 		}
 		int voice = getVoice(note);
 		//System.out.println("Release: note " + note + " voice " + voice);
@@ -98,18 +138,6 @@ public class Keyboard extends Module {
 		pressed[voice] = false;
 		voicePlaying[voice] = false;
 		justReleased[voice] = true;
-		if (voices == 1) {
-			// shift to play the highest not pressed
-			for (int i = noteVelocities.length - 1; i >= 0; i--) {
-				if (noteVelocities[i] > 0.0) {
-					if (voices == 1) { // legato
-						justReleased[voice] = false;  // to avoid retriggering note
-					}
-					notePress(i, noteVelocities[i]);
-					return;
-				}
-			}
-		}
 	}
 	
 	public boolean isAnyNotePressed() {
@@ -334,6 +362,8 @@ public class Keyboard extends Module {
 			sustainCC.cc = 64; //Use default sustain CC
 		}
 		noteVelocities = new float[256];
+		pressedNotes = new int[256];
+		pressedNoteCount = 0;
 		
 		  // replaced legato with zero voices
 		if (!legato && voices == 1) { 
