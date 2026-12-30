@@ -27,8 +27,18 @@ public abstract class ModuleViewer {
 	public Module module;
 	public View view;
 	public String translatedTitle;
+	private Translator lastTranslator;
+	private float translatedTitleWidth;
 	public Instrument instrument;
 
+	private Shader selectedShader;
+	private Shader unselectedShader;
+	private float lastShaderX = Float.NaN;
+	private float lastShaderY = Float.NaN;
+	private float lastShaderW = Float.NaN;
+	private float lastShaderH = Float.NaN;
+
+	private static final RectF tempRect = new RectF();
 	protected static Paint paint, fillpaint, diagramPaint, linkpaint, selectedpaint, unselectedpaint, shadowpaint, titlepaint, subpaint;
 	protected static Path path;
 
@@ -120,31 +130,53 @@ public abstract class ModuleViewer {
 	}
 
 	public void draw(Instrument instrument, Resources resources, Canvas canvas, boolean editing, boolean colorIcons) {
-		if (!canvas.quickReject(module.xPosition, module.yPosition, module.xPosition + module.getWidth(), module.yPosition + module.getHeight(), EdgeType.AA)) {
+		float x = module.xPosition;
+		float y = module.yPosition;
+		float w = module.getWidth();
+		float h = module.getHeight();
+		if (!canvas.quickReject(x, y, x + w, y + h, EdgeType.AA)) {
 			// Draw the box (with shadow first)
-			canvas.drawRoundRect(new RectF(module.xPosition + 2, module.yPosition + 2, module.xPosition + 6 + module.getWidth(), module.yPosition + 6 + module.getHeight()), 12, 12, shadowpaint);
+			tempRect.set(x + 2, y + 2, x + 6 + w, y + 6 + h);
+			canvas.drawRoundRect(tempRect, 12, 12, shadowpaint);
+
+			if (x != lastShaderX || y != lastShaderY || w != lastShaderW || h != lastShaderH) {
+				selectedShader = null;
+				unselectedShader = null;
+				lastShaderX = x;
+				lastShaderY = y;
+				lastShaderW = w;
+				lastShaderH = h;
+			}
+
+			tempRect.set(x, y, x + w, y + h);
 			if (module.isSelected) {
-				Shader shader = new LinearGradient(module.xPosition, module.yPosition, module.xPosition + module.getWidth(), module.yPosition + module.getHeight(), //
-						0xC0CCCCCC, 0xC0888888, TileMode.MIRROR);
-				selectedpaint.setShader(shader);
-				canvas.drawRoundRect(new RectF(module.xPosition, module.yPosition, module.xPosition + module.getWidth(), module.yPosition + module.getHeight()), 10, 10, selectedpaint);
-				canvas.drawRoundRect(new RectF(module.xPosition, module.yPosition, module.xPosition + module.getWidth(), module.yPosition + module.getHeight()), 10, 10, paint);
+				if (selectedShader == null) {
+					selectedShader = new LinearGradient(x, y, x + w, y + h, //
+							0xC0CCCCCC, 0xC0888888, TileMode.MIRROR);
+				}
+				selectedpaint.setShader(selectedShader);
+				canvas.drawRoundRect(tempRect, 10, 10, selectedpaint);
+				canvas.drawRoundRect(tempRect, 10, 10, paint);
 			} else {
-				Shader shader = new LinearGradient(module.xPosition, module.yPosition, module.xPosition + module.getWidth(), module.yPosition + module.getHeight(), //
-						0xC0888888, 0xC0444444, TileMode.MIRROR);
-				unselectedpaint.setShader(shader);
-				canvas.drawRoundRect(new RectF(module.xPosition, module.yPosition, module.xPosition + module.getWidth(), module.yPosition + module.getHeight()), 10, 10, unselectedpaint);
+				if (unselectedShader == null) {
+					unselectedShader = new LinearGradient(x, y, x + w, y + h, //
+							0xC0888888, 0xC0444444, TileMode.MIRROR);
+				}
+				unselectedpaint.setShader(unselectedShader);
+				canvas.drawRoundRect(tempRect, 10, 10, unselectedpaint);
 				paint.setColor(0xFFC0C0C0);
-				canvas.drawRoundRect(new RectF(module.xPosition, module.yPosition, module.xPosition + module.getWidth(), module.yPosition + module.getHeight()), 10, 10, paint);
+				canvas.drawRoundRect(tempRect, 10, 10, paint);
 				paint.setColor(0xFFFFFFFF);
 			}
 
 			// Draw the title
-//			if (translatedTitle == null) {
-				translatedTitle = Translator.getTranslator().translate(module.getClass().getSimpleName());
-//			}
-			float titleWidth = titlepaint.measureText(translatedTitle);
-			canvas.drawText(translatedTitle, module.xPosition + module.getWidth() / 2 - titleWidth / 2, module.yPosition + 16, titlepaint);
+			Translator translator = Translator.getTranslator();
+			if (translatedTitle == null || lastTranslator != translator) {
+				lastTranslator = translator;
+				translatedTitle = translator.translate(module.getClass().getSimpleName());
+				translatedTitleWidth = titlepaint.measureText(translatedTitle);
+			}
+			canvas.drawText(translatedTitle, x + w / 2 - translatedTitleWidth / 2, y + 16, titlepaint);
 
 			// Draw the diagram
 			if (module != null) {
