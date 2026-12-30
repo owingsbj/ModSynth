@@ -44,15 +44,18 @@ public class Output extends Module {
 
 	@Override
 	public void doEnvelope(int voice) {
-		if (voice == 0 && limiter < 1.0f) {
-			limiter += 0.001f;
+		if (voice == 0) {
+			float current = limiter;
+			if (current < 1.0f) {
+				limiter = Math.min(1.0f, current + 0.001f);
+			}
 		}
 	}
 
 	public transient float fleft;
 	public transient float fright;
 
-	public static transient float limiter;
+	public static transient volatile float limiter;
 
 	@Override
 	public final void doSynthesis(int startVoice, int endVoice) {
@@ -66,12 +69,16 @@ public class Output extends Module {
 				fright += input2.value[voice];
 			}
 		}
-		float newleft = fleft * limiter;
-		float newright = fright * limiter;
-		while (newleft > 1.0f || newright > 1.0f || newleft < -1.0f || newright < -1.0f) {
-			limiter = (float) Math.max(0.0, limiter - 0.01f);
-			newleft = fleft * limiter;
-			newright = fright * limiter;
+		float current = limiter;
+		float newleft = fleft * current;
+		float newright = fright * current;
+		if (newleft > 1.0f || newright > 1.0f || newleft < -1.0f || newright < -1.0f) {
+			while (newleft > 1.0f || newright > 1.0f || newleft < -1.0f || newright < -1.0f) {
+				current = Math.max(0.0f, current - 0.01f);
+				newleft = fleft * current;
+				newright = fright * current;
+			}
+			limiter = current;
 		}
 		fleft = newleft;
 		fright = newright;
