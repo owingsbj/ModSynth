@@ -526,7 +526,27 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 	 */
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-		if (selectingCustomTheme) {
+		if (requestCode == REQUEST_SAVE_RECORDING) {
+			if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+				Uri uri = data.getData();
+				try (OutputStream outputStream = getContentResolver().openOutputStream(uri)) {
+					if (outputStream == null) {
+						Toast.makeText(this, "Recording could not be saved.", Toast.LENGTH_LONG).show();
+						return;
+					}
+					try (BufferedOutputStream bufferedOutputStream = new BufferedOutputStream(outputStream)) {
+						synth.saveRecording(bufferedOutputStream);
+					}
+					System.out.println("Recording saved.");
+					unsavedRecording = false;
+					Toast.makeText(this, "Recording saved.", Toast.LENGTH_LONG).show();
+				} catch (Exception e) {
+					e.printStackTrace();
+					Toast.makeText(this, "Recording could not be saved.", Toast.LENGTH_LONG).show();
+				}
+			}
+			return;
+		} else if (selectingCustomTheme) {
 			selectingCustomTheme = false;
 			if (data != null) {
 				try {
@@ -1195,7 +1215,7 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 		}
 	}
 
-	static final public int REQUEST_PERMISSION_WRITE_EXTERNAL_STORAGE = 123;
+	static final public int REQUEST_SAVE_RECORDING = 127;
 	static final public int REQUEST_PERMISSION_READ_PCM_EXTERNAL_STORAGE = 124;
 	static final public int REQUEST_PERMISSION_READ_IMAGE_EXTERNAL_STORAGE = 125;
 	static final public int REQUEST_PERMISSION_READ_MIDIFILE_EXTERNAL_STORAGE = 126;
@@ -1206,13 +1226,6 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 			return;
 		}
 		switch (requestCode) {
-		case REQUEST_PERMISSION_WRITE_EXTERNAL_STORAGE:
-			if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-				saveRecording();
-			} else {
-				Toast.makeText(MainActivity.this, "Cannot save.  Permission denied.", Toast.LENGTH_SHORT).show();
-			}
-			break;
 		case REQUEST_PERMISSION_READ_IMAGE_EXTERNAL_STORAGE:
 			if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
 				setCustomBackground(clientModel.getCustomBackgroundPath());
@@ -1252,8 +1265,12 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 
 	@SuppressLint("NewApi")
 	public void saveRecording() {
-		if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-			requestPermissions(new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE }, REQUEST_PERMISSION_WRITE_EXTERNAL_STORAGE);
+		if (Build.VERSION.SDK_INT < 29) {
+			Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+			intent.addCategory(Intent.CATEGORY_OPENABLE);
+			intent.setType("audio/wav");
+			intent.putExtra(Intent.EXTRA_TITLE, lastRecordName + ".wav");
+			startActivityForResult(intent, REQUEST_SAVE_RECORDING);
 			return;
 		}
 		final InputDialog inputDialog = new InputDialog(this, "Save Recording", "Recording name:", lastRecordName, new String[] { "Save", "Cancel" });
@@ -1265,80 +1282,26 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					final String recordname = inputDialog.getValue();
 					lastRecordName = recordname;
 
-					if (Build.VERSION.SDK_INT < 29) {
-						File musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC);
-						if (!musicDir.exists()) {
-							System.out.println("making Music directory");
-							boolean made = musicDir.mkdir();
-							if (!made) {
-								System.out.println("Music directory could not be made!!");
-							}
-						}
-						final File easySynthDir = new File(musicDir, "ModSynth");
-						if (!easySynthDir.exists()) {
-							System.out.println("making Music/ModSynth");
-							boolean made = easySynthDir.mkdir();
-							if (!made) {
-								System.out.println("Music/ModSynth could not be made!!");
-							}
-						}
-
-						final String filename = easySynthDir.getPath() + "/" + recordname + ".wav";
-						System.out.println("Saving recording to " + filename);
-
-						File file = new File(filename);
-						if (file.exists()) {
-							final InputDialog confirmDialog = new InputDialog(MainActivity.this, "File Exists", "File already exists with name:", lastRecordName, new String[]{"Overwrite", "Cancel"});
-							confirmDialog.setOnDismissListener(new OnDismissListener() {
-
-								@Override
-								public void onDismiss(DialogInterface dialog) {
-									if (confirmDialog.getButtonPressed() == 0) {
-										finishSavingRecording(file);
-									}
-								}
-							});
-							confirmDialog.show();
-						} else {
-							finishSavingRecording(file);
-						}
-					} else { // sdk >= 29
-						ContentResolver contentResolver = MainActivity.this.getContentResolver();
-						ContentValues contentValues = new ContentValues();
-						contentValues.put(MediaStore.MediaColumns.DISPLAY_NAME, recordname + ".wav");
-						contentValues.put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
-						contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/ModSynth");
-						Uri uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, contentValues);
-						try {
-							OutputStream outputStream = contentResolver.openOutputStream(uri);
-							synth.saveRecording(new BufferedOutputStream(outputStream));
-							System.out.println("Recording saved.");
-							unsavedRecording = false;
-							Toast toast = Toast.makeText(MainActivity.this, "Saved to Music/ModSynth/" + recordname + ".wav", Toast.LENGTH_LONG);
-							toast.show();
-						} catch (IOException e) {
-							throw new RuntimeException(e);
-						}
+					ContentResolver contentResolver = MainActivity.this.getContentResolver();
+					ContentValues contentValues = new ContentValues();
+					contentValues.put(MediaStore.MediaColumns.DISPLAY_NAME, recordname + ".wav");
+					contentValues.put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
+					contentValues.put(MediaStore.MediaColumns.RELATIVE_PATH, "Music/ModSynth");
+					Uri uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, contentValues);
+					try {
+						OutputStream outputStream = contentResolver.openOutputStream(uri);
+						synth.saveRecording(new BufferedOutputStream(outputStream));
+						System.out.println("Recording saved.");
+						unsavedRecording = false;
+						Toast toast = Toast.makeText(MainActivity.this, "Saved to Music/ModSynth/" + recordname + ".wav", Toast.LENGTH_LONG);
+						toast.show();
+					} catch (IOException e) {
+						throw new RuntimeException(e);
 					}
 				}
 			}
 		});
 		inputDialog.show();
-	}
-
-	private void finishSavingRecording(File file) {
-		try {
-			synth.saveRecording(new BufferedOutputStream(new FileOutputStream(file)));
-		} catch (IOException e) {
-			throw new RuntimeException(e);
-		}
-		sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(file)));
-
-		System.out.println("Recording saved.");
-		unsavedRecording = false;
-
-		Toast toast = Toast.makeText(MainActivity.this, "Saved to " + file, Toast.LENGTH_LONG);
-		toast.show();
 	}
 
 	boolean applyingASound = false;
