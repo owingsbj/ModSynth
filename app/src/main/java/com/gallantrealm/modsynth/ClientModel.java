@@ -153,7 +153,7 @@ public class ClientModel {
 		editor.putInt("nbuffers", nbuffers);
 		editor.putInt("language", language);
 		editor.putString("customBackgroundPath", customBackgroundPath);
-		editor.commit();
+		editor.apply();
 	}
 
 	public int getPlayCount() {
@@ -674,10 +674,10 @@ public class ClientModel {
 		boolean moved = false;
 		try {
 			try (FileOutputStream fos = new FileOutputStream(tempFile);
-				 ObjectOutputStream outStream = new ObjectOutputStream(fos)) {
+				 BufferedOutputStream bos = new BufferedOutputStream(fos, 65536);
+				 ObjectOutputStream outStream = new ObjectOutputStream(bos)) {
 				outStream.writeObject(object);
 				outStream.flush();
-				fos.getFD().sync();
 			}
 			if (!tempFile.renameTo(targetFile)) {
 				throw new IOException("Failed to rename temp file to " + targetFile);
