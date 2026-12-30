@@ -50,6 +50,10 @@ android {
     }
 }
 
+base {
+    archivesName = "modsynth-${android.defaultConfig.versionCode}"
+}
+
 dependencies {
     implementation "com.android.billingclient:billing:9.2.1"
     implementation 'androidx.appcompat:appcompat:1.8.0'
