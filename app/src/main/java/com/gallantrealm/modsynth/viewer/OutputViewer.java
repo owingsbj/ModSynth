@@ -31,28 +31,24 @@ public class OutputViewer extends ModuleViewer {
 	}
 
 	public void drawDiagram(Canvas canvas, float x, float y) {
-		if (((Output)module).limiter < 0.75) {
-			if (((Output)module).limiter < 0.1) {
-				clippingPaint.setColor(0xFFFF0000);
-			} else if (((Output)module).limiter < 0.25) {
-				clippingPaint.setColor(0xFFC06000);
-			} else {
-				clippingPaint.setColor(0xFFA0A000);
-			}
-			canvas.drawRect(x - 25, y - 15, x, y + 15, clippingPaint);
-			path.reset();
-			path.moveTo(x, y - 15);
-			path.lineTo(x + 25, y - 30);
-			path.lineTo(x + 25, y + 30);
-			path.lineTo(x, y + 15);
-			canvas.drawPath(path, clippingPaint);
-		}
-		canvas.drawRect(x - 25, y - 15, x, y + 15, diagramPaint);
+		float limiter = Output.limiter;
 		path.reset();
 		path.moveTo(x, y - 15);
 		path.lineTo(x + 25, y - 30);
 		path.lineTo(x + 25, y + 30);
 		path.lineTo(x, y + 15);
+		if (limiter < 0.75f) {
+			if (limiter < 0.1f) {
+				clippingPaint.setColor(0xFFFF0000);
+			} else if (limiter < 0.25f) {
+				clippingPaint.setColor(0xFFC06000);
+			} else {
+				clippingPaint.setColor(0xFFA0A000);
+			}
+			canvas.drawRect(x - 25, y - 15, x, y + 15, clippingPaint);
+			canvas.drawPath(path, clippingPaint);
+		}
+		canvas.drawRect(x - 25, y - 15, x, y + 15, diagramPaint);
 		canvas.drawPath(path, diagramPaint);
 	}
 
