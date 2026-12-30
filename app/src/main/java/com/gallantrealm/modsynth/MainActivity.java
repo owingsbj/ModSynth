@@ -216,14 +216,19 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 				}
 				t += 1;
 				if (modGraph != null && t >= 1000) {
-					for (Module module : ((Instrument)synth.getInstrument()).modules) {
-						module.lastmin = module.min;
-						module.lastmax = module.max;
-						module.min = 0.0;
-						module.max = 0.0;
+					t = 0;
+					if (modGraph.shouldUpdateColorIcons()) {
+						Instrument instrument = (Instrument) synth.getInstrument();
+						if (instrument != null && instrument.modules != null) {
+							for (Module module : instrument.modules) {
+								module.lastmin = module.min;
+								module.lastmax = module.max;
+								module.min = 0.0;
+								module.max = 0.0;
+							}
+						}
 					}
 					modGraph.updateLevels();
-					t = 0;
 				}
 			}
 		});
