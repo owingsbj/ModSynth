@@ -1,14 +1,18 @@
 package com.gallantrealm.modsynth;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.gallantrealm.modsynth.module.Module;
+import com.gallantrealm.modsynth.module.Output;
 import com.gallantrealm.modsynth.viewer.ModuleViewer;
 import com.gallantrealm.mysynth.MySynth;
 import android.annotation.SuppressLint;
+import androidx.annotation.NonNull;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.DisplayMetrics;
 import android.view.MotionEvent;
@@ -17,6 +21,7 @@ import android.view.View;
 public class ModGraph extends View implements View.OnTouchListener, View.OnClickListener {
 
 	static final float GRID = 12.5f;
+	private static final long LEVEL_UPDATE_INTERVAL_MS = 100L;
 
 	private static int near = 25;
 
@@ -42,7 +47,13 @@ public class ModGraph extends View implements View.OnTouchListener, View.OnClick
 	float startZoom;
 	OnSelectionListener onSelectionListener;
 	MySynth synth;
-	boolean colorIcons;
+	volatile boolean colorIcons;
+
+	private final Paint drawPaint = new Paint();
+	private final AtomicBoolean levelUpdatePending = new AtomicBoolean(false);
+	private volatile int lastLimiterState = 0;
+	private volatile long lastLevelInvalidateMs = 0L;
+	private volatile boolean visibleForLevels = false;
 
 	public ModGraph(Context context, AttributeSet attrs, int defStyle) {
 		super(context, attrs, defStyle);
@@ -60,7 +71,6 @@ public class ModGraph extends View implements View.OnTouchListener, View.OnClick
 	}
 
 	private void init() {
-		setLayerType(View.LAYER_TYPE_SOFTWARE, null);
 		setZoom(0.75f);
 
 		// establish gesture handling
@@ -69,9 +79,34 @@ public class ModGraph extends View implements View.OnTouchListener, View.OnClick
 		setOnClickListener(this);
 
 		setFocusable(true);
+	}
 
-//		setLayerType(View.LAYER_TYPE_SOFTWARE, null);  // so shadows draw
+	private void updateVisibleForLevels() {
+		visibleForLevels = isShown();
+	}
 
+	@Override
+	protected void onAttachedToWindow() {
+		super.onAttachedToWindow();
+		updateVisibleForLevels();
+	}
+
+	@Override
+	protected void onDetachedFromWindow() {
+		super.onDetachedFromWindow();
+		visibleForLevels = false;
+	}
+
+	@Override
+	protected void onVisibilityChanged(@NonNull View changedView, int visibility) {
+		super.onVisibilityChanged(changedView, visibility);
+		updateVisibleForLevels();
+	}
+
+	@Override
+	protected void onWindowVisibilityChanged(int visibility) {
+		super.onWindowVisibilityChanged(visibility);
+		updateVisibleForLevels();
 	}
 
 	public float getZoom() {
@@ -429,9 +464,23 @@ public class ModGraph extends View implements View.OnTouchListener, View.OnClick
 		}
 	}
 
+	private static int getLimiterState(float limiter) {
+		if (limiter < 0.1f) {
+			return 3;
+		} else if (limiter < 0.25f) {
+			return 2;
+		} else if (limiter < 0.75f) {
+			return 1;
+		}
+		return 0;
+	}
+
 	@Override
 	protected void onDraw(Canvas canvas) {
-		Paint paint = new Paint();
+		levelUpdatePending.set(false);
+		lastLimiterState = getLimiterState(Output.limiter);
+
+		drawPaint.reset();
 
 		float t = 0.0f + this.getScrollY();
 		float l = 0.0f + this.getScrollX();
@@ -439,8 +488,8 @@ public class ModGraph extends View implements View.OnTouchListener, View.OnClick
 		float b = this.getHeight() + this.getScrollY();
 
 		// clear background
-		paint.setColor(0x80000000);
-		canvas.drawRect(l, t, r, b, paint);
+		drawPaint.setColor(0x80000000);
+		canvas.drawRect(l, t, r, b, drawPaint);
 
 		canvas.scale(d, d);
 
@@ -452,42 +501,55 @@ public class ModGraph extends View implements View.OnTouchListener, View.OnClick
 		}
 
 		// draw a "in progress" link
-		paint.setFlags(Paint.ANTI_ALIAS_FLAG);
+		drawPaint.setFlags(Paint.ANTI_ALIAS_FLAG);
 		if (linking) {
-			paint.setColor(0xFFFFFFFF);
-			paint.setStrokeWidth(2);
+			drawPaint.setColor(0xFFFFFFFF);
+			drawPaint.setStrokeWidth(2);
 			float x = startLink.module.getOutputX(startLink.outputN - 1);
 			float y = startLink.module.getOutputY(startLink.outputN - 1);
-			canvas.drawLine(x, y, (linkX + startScrollX) / d, (linkY + startScrollY) / d, paint);
+			canvas.drawLine(x, y, (linkX + startScrollX) / d, (linkY + startScrollY) / d, drawPaint);
 		}
 
 		// draw a border
 		canvas.scale(1.0f / d, 1.0f / d);
-		paint.setStyle(Paint.Style.STROKE);
-		paint.setStrokeWidth(5);
-		paint.setColor(0xC0404040);
-		canvas.drawLine(l, t, l, b, paint);
-		canvas.drawLine(l, t, r, t, paint);
-		paint.setColor(0xC0C0C0C0);
-		canvas.drawLine(r, b, l, b, paint);
-		canvas.drawLine(r, b, r, t, paint);
+		drawPaint.setStyle(Paint.Style.STROKE);
+		drawPaint.setStrokeWidth(5);
+		drawPaint.setColor(0xC0404040);
+		canvas.drawLine(l, t, l, b, drawPaint);
+		canvas.drawLine(l, t, r, t, drawPaint);
+		drawPaint.setColor(0xC0C0C0C0);
+		canvas.drawLine(r, b, l, b, drawPaint);
+		canvas.drawLine(r, b, r, t, drawPaint);
 	}
 
 	public void setOnSelectionListener(OnSelectionListener listener) {
 		this.onSelectionListener = listener;
 	}
 
+	public boolean shouldUpdateColorIcons() {
+		if (!colorIcons || !visibleForLevels || levelUpdatePending.get()) {
+			return false;
+		}
+		return SystemClock.uptimeMillis() - lastLevelInvalidateMs >= LEVEL_UPDATE_INTERVAL_MS;
+	}
+
 	@SuppressLint("NewApi")
 	public void updateLevels() {
+		if (!visibleForLevels) {
+			return;
+		}
 		if (colorIcons) {
-			postInvalidate();
-		} else if (instrument != null && instrument.getOutputModule() != null && instrument.getOutputModule().limiter < 0.9) {
-			postInvalidate();
-//			int l = (int)(instrument.getOutputModule().xPosition * d);
-//			int t = (int)(instrument.getOutputModule().yPosition * d);
-//			int w = (int)(100 * d);
-//			int h = (int)(100 * d);
-//			postInvalidate(l, t, w, h);
+			long now = SystemClock.uptimeMillis();
+			if (now - lastLevelInvalidateMs >= LEVEL_UPDATE_INTERVAL_MS
+					&& levelUpdatePending.compareAndSet(false, true)) {
+				lastLevelInvalidateMs = now;
+				postInvalidate();
+			}
+		} else {
+			int state = getLimiterState(Output.limiter);
+			if (state != lastLimiterState && levelUpdatePending.compareAndSet(false, true)) {
+				postInvalidate();
+			}
 		}
 	}
 
