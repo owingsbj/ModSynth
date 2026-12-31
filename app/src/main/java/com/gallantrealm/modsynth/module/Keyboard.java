@@ -121,13 +121,12 @@ public class Keyboard extends Module {
 			//System.out.println("Release: note " + note + " voice stolen");
 			return; // stolen
 		}
-		if (voices <= 1) {
-			// mono/legato: shift to play the most recently pressed note still held
-			// (mono retriggers; legato keeps the gate high)
+		if (voices == 1) {
+			// legato: shift to play the most recently pressed note still held without retriggering
 			for (int i = pressedNoteCount - 1; i >= 0; i--) {
 				int lastPressed = pressedNotes[i];
 				if (noteVelocities[lastPressed] > 0.0f) {
-					notePress(lastPressed, noteVelocities[lastPressed], voices == 0);
+					notePress(lastPressed, noteVelocities[lastPressed], false);
 					return;
 				}
 			}
