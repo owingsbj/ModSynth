@@ -1,3 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 plugins {
     id 'com.android.application'
 }
@@ -52,6 +56,37 @@ android {
 
 base {
     archivesName = "modsynth-${android.defaultConfig.versionCode}"
+}
+
+androidComponents {
+    onVariants(selector().withBuildType('release')) { variant ->
+        def variantNameCap = variant.name.substring(0, 1).toUpperCase(Locale.ROOT) + variant.name.substring(1)
+        def apkDirProvider = variant.artifacts.get(SingleArtifact.APK.INSTANCE)
+        def archiveDir = layout.projectDirectory.dir('release/archive')
+
+        def archiveTask = tasks.register("archive${variantNameCap}Apk") {
+            inputs.dir(apkDirProvider)
+            outputs.upToDateWhen { false }
+            doLast {
+                def sourceDir = apkDirProvider.get().asFile
+                def destDir = archiveDir.asFile
+                sourceDir.listFiles()?.each { file ->
+                    if (file.isFile() && file.name.endsWith('.apk') && !file.name.endsWith('-unsigned.apk')) {
+                        destDir.mkdirs()
+                        Files.copy(
+                            file.toPath(),
+                            new File(destDir, file.name).toPath(),
+                            StandardCopyOption.REPLACE_EXISTING
+                        )
+                    }
+                }
+            }
+        }
+
+        tasks.matching { it.name == "assemble${variantNameCap}" }.configureEach {
+            finalizedBy(archiveTask)
+        }
+    }
 }
 
 dependencies {
