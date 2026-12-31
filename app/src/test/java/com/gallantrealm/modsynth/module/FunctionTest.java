@@ -86,6 +86,21 @@ public class FunctionTest {
 	}
 
 	@Test
+	public void testLogAndLog10() throws Exception {
+		Function fn = new Function();
+		fn.x = 100.0;
+		fn.a = 3.0;
+
+		assertEquals(0.0, fn.parse("log(1)").evaluate(), DELTA);
+		assertEquals(1.0, fn.parse("log(exp(1))").evaluate(), DELTA);
+		assertEquals(Math.log(100.0), fn.parse("log(x)").evaluate(), DELTA);
+		assertEquals(0.0, fn.parse("log10(1)").evaluate(), DELTA);
+		assertEquals(2.0, fn.parse("log10(100)").evaluate(), DELTA);
+		assertEquals(2.0, fn.parse("LOG10(x)").evaluate(), DELTA);
+		assertEquals(3.0, fn.parse("log10(pow(10, a))").evaluate(), DELTA);
+	}
+
+	@Test
 	public void testInvalidArgumentCountsThrow() {
 		Function fn = new Function();
 		String[] invalidExpressions = {
@@ -100,6 +115,10 @@ public class FunctionTest {
 			"pow(2, 3, 4)",
 			"exp()",
 			"exp(1, 2)",
+			"log()",
+			"log(1, 2)",
+			"log10()",
+			"log10(1, 2)",
 			"sin(1, 2)",
 			"abs()"
 		};

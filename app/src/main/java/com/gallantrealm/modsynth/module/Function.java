@@ -207,7 +207,7 @@ public class Function extends Module {
 	}
 
 	public enum Func {
-		sin(1), cos(1), sqrt(1), abs(1), round(1), signum(1), exp(1), min(2), max(2), pow(2);
+		sin(1), cos(1), sqrt(1), abs(1), round(1), signum(1), exp(1), log(1), log10(1), min(2), max(2), pow(2);
 
 		public final int argCount;
 
@@ -234,6 +234,10 @@ public class Function extends Module {
 				return Math.signum(args[0].evaluate());
 			} else if (func == Func.exp) {
 				return Math.exp(args[0].evaluate());
+			} else if (func == Func.log) {
+				return Math.log(args[0].evaluate());
+			} else if (func == Func.log10) {
+				return Math.log10(args[0].evaluate());
 			} else if (func == Func.min) {
 				return Math.min(args[0].evaluate(), args[1].evaluate());
 			} else if (func == Func.max) {
