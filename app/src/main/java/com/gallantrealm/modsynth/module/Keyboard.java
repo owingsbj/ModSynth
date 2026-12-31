@@ -77,7 +77,7 @@ public class Keyboard extends Module {
 		}
 		int voice = getVoice(note);
 		//System.out.println("Press: note " + note + " voice " + voice + " velociy " + velocity);
-		boolean retrigger = (voices == 0 && velocity > 0.0f && (pressed[voice] || damped[voice]));
+		boolean retrigger = (voices != 1 && velocity > 0.0f && (pressed[voice] || damped[voice]));
 		lastNote[voice] = note;
 		voicePlaying[voice] = true;
 		voicePressOrder[voice] = ++pressCounter;
