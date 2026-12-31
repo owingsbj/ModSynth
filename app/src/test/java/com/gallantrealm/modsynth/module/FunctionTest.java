@@ -3,6 +3,8 @@ package com.gallantrealm.modsynth.module;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class FunctionTest {
@@ -58,8 +60,11 @@ public class FunctionTest {
 	@Test
 	public void testSingleArgFunctionsStillWork() throws Exception {
 		Function fn = new Function();
-		assertEquals(1.0, fn.parse("sin(0.5)").evaluate(), DELTA);
-		assertEquals(-1.0, fn.parse("cos(1)").evaluate(), DELTA);
+		assertEquals(1.0, fn.parse("sin(0.25)").evaluate(), DELTA);
+		assertEquals(0.0, fn.parse("sin(0.5)").evaluate(), DELTA);
+		assertEquals(-1.0, fn.parse("sin(0.75)").evaluate(), DELTA);
+		assertEquals(-1.0, fn.parse("cos(0.5)").evaluate(), DELTA);
+		assertEquals(1.0, fn.parse("cos(1)").evaluate(), DELTA);
 		assertEquals(3.0, fn.parse("sqrt(9)").evaluate(), DELTA);
 		assertEquals(4.5, fn.parse("abs(-4.5)").evaluate(), DELTA);
 		assertEquals(2.0, fn.parse("round(1.6)").evaluate(), DELTA);
@@ -98,6 +103,63 @@ public class FunctionTest {
 		assertEquals(2.0, fn.parse("log10(100)").evaluate(), DELTA);
 		assertEquals(2.0, fn.parse("LOG10(x)").evaluate(), DELTA);
 		assertEquals(3.0, fn.parse("log10(pow(10, a))").evaluate(), DELTA);
+	}
+
+	@Test
+	public void testMigrateSinCosExpressionStrings() {
+		assertEquals("sin(0.5 * x)", Function.migrateSinCosToNormalizedPhase("sin(x)"));
+		assertEquals("cos(0.5 * 2 * t)", Function.migrateSinCosToNormalizedPhase("cos(2 * t)"));
+		assertEquals("sin(0.5 * (x + 1))", Function.migrateSinCosToNormalizedPhase("sin(x + 1)"));
+		assertEquals("cos(0.5 * (x - y))", Function.migrateSinCosToNormalizedPhase("cos(x - y)"));
+		assertEquals("sin(0.5 * (x + 1))", Function.migrateSinCosToNormalizedPhase("sin((x + 1))"));
+		assertEquals("sin(0.5 * ((x + 1) + (y + 2)))", Function.migrateSinCosToNormalizedPhase("sin((x + 1) + (y + 2))"));
+		assertEquals("sin(0.5 * cos(0.5 * x))", Function.migrateSinCosToNormalizedPhase("sin(cos(x))"));
+		assertEquals("sin(0.5 * (x + cos(0.5 * (y + 1))))", Function.migrateSinCosToNormalizedPhase("sin(x + cos(y + 1))"));
+		assertEquals("SIN(0.5 * x) + Cos(0.5 * y)", Function.migrateSinCosToNormalizedPhase("SIN(x) + Cos(y)"));
+		assertEquals("min(sin(0.5 * x), cos(0.5 * y))", Function.migrateSinCosToNormalizedPhase("min(sin(x), cos(y))"));
+		assertEquals("sin(0.5 * (x % 2))", Function.migrateSinCosToNormalizedPhase("sin(x % 2)"));
+		assertEquals("sin(0.5 * -x)", Function.migrateSinCosToNormalizedPhase("sin(-x)"));
+		assertEquals("x + y * 2", Function.migrateSinCosToNormalizedPhase("x + y * 2"));
+		assertEquals("asin(x)", Function.migrateSinCosToNormalizedPhase("asin(x)"));
+		assertEquals("sin(x", Function.migrateSinCosToNormalizedPhase("sin(x"));
+	}
+
+	@Test
+	public void testInitializeMigrationAndIdempotence() {
+		// New Function defaults to normalizedPhase = true and is not migrated
+		Function newFn = new Function();
+		assertTrue(newFn.normalizedPhase);
+		newFn.expressionString = "sin(x)";
+		newFn.initialize(1, 44100);
+		assertEquals("sin(x)", newFn.expressionString);
+		newFn.x = 0.25;
+		assertEquals(1.0, newFn.expression.evaluate(), DELTA);
+
+		// Legacy deserialized Function (normalizedPhase = false) is migrated once on initialize
+		Function legacyFn = new Function();
+		legacyFn.normalizedPhase = false;
+		legacyFn.expressionString = "sin(x + 1) + cos(y)";
+		legacyFn.initialize(1, 44100);
+		assertTrue(legacyFn.normalizedPhase);
+		assertEquals("sin(0.5 * (x + 1)) + cos(0.5 * y)", legacyFn.expressionString);
+
+		// Verify migrated formula matches old Math.PI-scaled semantics
+		legacyFn.x = 0.3;
+		legacyFn.y = 0.7;
+		double expectedLegacyValue = Math.sin((0.3 + 1.0) * Math.PI) + Math.cos(0.7 * Math.PI);
+		assertEquals(expectedLegacyValue, legacyFn.expression.evaluate(), DELTA);
+
+		// Re-initializing does not migrate a second time
+		legacyFn.initialize(1, 44100);
+		assertEquals("sin(0.5 * (x + 1)) + cos(0.5 * y)", legacyFn.expressionString);
+
+		// Null expressionString on legacy module does not throw and still marks migrated
+		Function emptyLegacy = new Function();
+		emptyLegacy.normalizedPhase = false;
+		emptyLegacy.expressionString = null;
+		emptyLegacy.initialize(1, 44100);
+		assertTrue(emptyLegacy.normalizedPhase);
+		assertNull(emptyLegacy.expressionString);
 	}
 
 	@Test

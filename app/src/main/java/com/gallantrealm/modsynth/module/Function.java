@@ -2,6 +2,7 @@ package com.gallantrealm.modsynth.module;
 
 import java.io.StreamTokenizer;
 import java.io.StringBufferInputStream;
+import java.util.Locale;
 
 public class Function extends Module {
 	private static final long serialVersionUID = 1L;
@@ -11,6 +12,7 @@ public class Function extends Module {
 	transient double m, n, x, y, z, u, v;
 	public CC aCC, bCC, cCC;
 	double t;
+	public boolean normalizedPhase = true;
 
 	public transient Node expression;
 
@@ -221,9 +223,9 @@ public class Function extends Module {
 		Node[] args;
 		public double evaluate() {
 			if (func == Func.sin) {
-				return Math.sin(args[0].evaluate() * Math.PI);
+				return Math.sin(args[0].evaluate() * 2.0 * Math.PI);
 			} else if (func == Func.cos) {
-				return Math.cos(args[0].evaluate() * Math.PI);
+				return Math.cos(args[0].evaluate() * 2.0 * Math.PI);
 			} else if (func == Func.sqrt) {
 				return Math.sqrt(args[0].evaluate());
 			} else if (func == Func.abs) {
@@ -536,6 +538,12 @@ public class Function extends Module {
 		lastn = new double[voices];
 		lastu = new double[voices];
 		lastv = new double[voices];
+		if (!normalizedPhase) {
+			if (expressionString != null) {
+				expressionString = migrateSinCosToNormalizedPhase(expressionString);
+			}
+			normalizedPhase = true;
+		}
 		try {
 			expression = parse(expressionString);
 		} catch (Exception e) {
@@ -550,6 +558,95 @@ public class Function extends Module {
 		if (cCC == null) {
 			cCC = new CC();
 		}
+	}
+
+	static String migrateSinCosToNormalizedPhase(String expr) {
+		StringBuilder sb = new StringBuilder(expr.length() + 16);
+		int i = 0;
+		int len = expr.length();
+		while (i < len) {
+			char c = expr.charAt(i);
+			if (Character.isLetter(c)) {
+				int wordEnd = i + 1;
+				while (wordEnd < len && Character.isLetterOrDigit(expr.charAt(wordEnd))) {
+					wordEnd++;
+				}
+				String word = expr.substring(i, wordEnd);
+				String lower = word.toLowerCase(Locale.ROOT);
+				if (lower.equals("sin") || lower.equals("cos")) {
+					int openParen = wordEnd;
+					while (openParen < len && Character.isWhitespace(expr.charAt(openParen))) {
+						openParen++;
+					}
+					if (openParen < len && expr.charAt(openParen) == '(') {
+						int depth = 1;
+						int closeParen = openParen + 1;
+						while (closeParen < len && depth > 0) {
+							char ch = expr.charAt(closeParen);
+							if (ch == '(') {
+								depth++;
+							} else if (ch == ')') {
+								depth--;
+							}
+							if (depth > 0) {
+								closeParen++;
+							}
+						}
+						if (depth == 0) {
+							String inner = expr.substring(openParen + 1, closeParen);
+							String migratedInner = migrateSinCosToNormalizedPhase(inner);
+							String trimmed = migratedInner.trim();
+							sb.append(expr, i, openParen + 1);
+							if (!trimmed.isEmpty()) {
+								sb.append("0.5 * ");
+								if (needsParensForMultiply(trimmed)) {
+									sb.append('(').append(trimmed).append(')');
+								} else {
+									sb.append(trimmed);
+								}
+							}
+							sb.append(')');
+							i = closeParen + 1;
+							continue;
+						}
+					}
+				}
+				sb.append(word);
+				i = wordEnd;
+			} else {
+				sb.append(c);
+				i++;
+			}
+		}
+		return sb.toString();
+	}
+
+	private static boolean needsParensForMultiply(String expr) {
+		int depth = 0;
+		boolean expectingFactor = true;
+		for (int i = 0; i < expr.length(); i++) {
+			char ch = expr.charAt(i);
+			if (ch == '(') {
+				depth++;
+				expectingFactor = false;
+			} else if (ch == ')') {
+				depth--;
+				expectingFactor = false;
+			} else if (depth == 0 && !Character.isWhitespace(ch)) {
+				if (ch == '*' || ch == '/') {
+					expectingFactor = true;
+				} else if (ch == '+' || ch == '-' || ch == '!' || ch == '~') {
+					if (!expectingFactor) {
+						return true;
+					}
+				} else if (ch == '%' || ch == '?' || ch == ':' || ch == '<' || ch == '>' || ch == '=' || ch == '&' || ch == '|') {
+					return true;
+				} else {
+					expectingFactor = false;
+				}
+			}
+		}
+		return false;
 	}
 	
 	private transient double timeIncrement;
