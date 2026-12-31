@@ -55,7 +55,11 @@ public class KeyboardViewer extends ModuleViewer {
 			voicesAdapter = new ArrayAdapter(view.getContext(), R.layout.spinner_item, voiceValues);
 		} else {
 			voicesAdapter = new ArrayAdapter(view.getContext(), R.layout.spinner_item, new String[] { "Mono", "Legato", "2", "3" });
-			module.voices = Math.min(3, module.voices);
+			int clampedVoices = Math.min(3, module.voices);
+			if (module.voices != clampedVoices) {
+				module.voices = clampedVoices;
+				instrument.updateVoiceCount();
+			}
 		}
 		voicesAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
 		voicesSpinner.setAdapter(voicesAdapter);

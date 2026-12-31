@@ -44,7 +44,7 @@ public class Instrument extends AbstractInstrument {
 	transient Module[] envelopeModules;
 	transient int synthesisModuleCount;
 	transient int moduleCount;
-	transient int voiceCount;
+	transient volatile int voiceCount = 1;
 	transient Output outputModule;
 
 
@@ -136,6 +136,7 @@ public class Instrument extends AbstractInstrument {
 		if (selectedModule == removeModule) {
 			selectedModule = null;
 		}
+		voiceCount = getVoices();
 		dirty = true;
 	}
 
@@ -159,10 +160,14 @@ public class Instrument extends AbstractInstrument {
 
 	public synchronized int getVoices() {
 		int voices = 1;
-		for (Module module : modules) {
-			voices = Math.max(voices, module.getRequiredVoices());
+		for (int m = 0; m < modules.size(); m++) {
+			voices = Math.max(voices, modules.get(m).getRequiredVoices());
 		}
 		return Math.min(MAX_VOICES, voices);
+	}
+
+	public synchronized void updateVoiceCount() {
+		voiceCount = getVoices();
 	}
 
 	public synchronized void setEditing(boolean edit) {
@@ -246,11 +251,13 @@ public class Instrument extends AbstractInstrument {
 	public synchronized void addModule(Module module) {
 		modules.add(module);
 		module.initialize(MAX_VOICES, sampleRate);
+		voiceCount = getVoices();
 		dirty = true;
 	}
 
 	public void moduleUpdated(Module module) {
 		module.dirty = true;
+		updateVoiceCount();
 	}
 
 	public void setScopeShowing(boolean scopeShowing) {
@@ -319,10 +326,10 @@ public class Instrument extends AbstractInstrument {
 	public void doEnvelopes() {
 		if (initialized) {
 			int moduleCount = modules.size();
-			int voiceCount = getVoices();
+			int voices = this.voiceCount;
 			for (int m = 0; m < moduleCount; m++) {
 				Module module = modules.get(m);
-				for (int voice = 0; voice < voiceCount; voice++) {
+				for (int voice = 0; voice < voices; voice++) {
 					module.doEnvelope(voice);
 				}
 			}
@@ -390,6 +397,7 @@ public class Instrument extends AbstractInstrument {
 				((ModuleViewer) module.viewer).updateCC(control, value);
 			}
 		}
+		updateVoiceCount();
 	}
 	
 	@Override
@@ -406,31 +414,31 @@ public class Instrument extends AbstractInstrument {
 	
 	@Override
 	public void generate(float[] output) {
-			voiceCount = getVoices(); // need to update this every so often just in case it changes
-				t++;
-				outputModule.fleft = 0.0f;
-				outputModule.fright = 0.0f;
-				for (int m = 0; m < synthesisModuleCount; m++) {
-					Module module = synthesisModules[m];
-					module.doSynthesis(0, voiceCount-1);
+		int voices = this.voiceCount;
+		t++;
+		outputModule.fleft = 0.0f;
+		outputModule.fright = 0.0f;
+		for (int m = 0; m < synthesisModuleCount; m++) {
+			Module module = synthesisModules[m];
+			module.doSynthesis(0, voices - 1);
+		}
+		output[0] = outputModule.fleft;
+		output[1] = outputModule.fright;
+		if (t >= SAMPLERATE_DIV_ENVELOPERATE) {
+			t = 0;
+			for (int m = 0; m < moduleCount; m++) {
+				Module module = envelopeModules[m];
+				Link link = module.getOutput(module.getOutputCount() - 1);
+				if (link == null) {
+					link = module.getInput(0);
 				}
-				output[0] = outputModule.fleft;
-				output[1] = outputModule.fright;
-				if (t >= SAMPLERATE_DIV_ENVELOPERATE) {
-					t = 0;
-					for (int m = 0; m < moduleCount; m++) {
-						Module module = envelopeModules[m];
-						Link link = module.getOutput(module.getOutputCount() - 1);
-						if (link == null) {
-							link = module.getInput(0);
-						}
-						for (int voice = 0; voice < voiceCount; voice++) {
-							module.doEnvelope(voice);
-							module.max = Math.max(module.max, link.value[voice]);
-							module.min = Math.min(module.min, link.value[voice]);
-						}
-					}
+				for (int voice = 0; voice < voices; voice++) {
+					module.doEnvelope(voice);
+					module.max = Math.max(module.max, link.value[voice]);
+					module.min = Math.min(module.min, link.value[voice]);
 				}
+			}
+		}
 	}
 
 }

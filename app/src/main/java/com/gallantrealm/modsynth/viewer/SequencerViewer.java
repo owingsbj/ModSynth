@@ -56,7 +56,11 @@ public class SequencerViewer extends ModuleViewer {
 			voicesAdapter = new ArrayAdapter(view.getContext(), R.layout.spinner_item, new String[] { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" });
 		} else {
 			voicesAdapter = new ArrayAdapter(view.getContext(), R.layout.spinner_item, new String[] { "1", "2", "3" });
-			module.voices = Math.min(3, module.voices);
+			int clampedVoices = Math.min(3, module.voices);
+			if (module.voices != clampedVoices) {
+				module.voices = clampedVoices;
+				instrument.updateVoiceCount();
+			}
 		}
 		voicesAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
 		voicesSpinner.setAdapter(voicesAdapter);
