@@ -1,5 +1,6 @@
 package com.gallantrealm.modsynth.module;
 
+import java.util.Arrays;
 import com.gallantrealm.android.Translator;
 import com.gallantrealm.modsynth.Instrument;
 
@@ -45,6 +46,7 @@ public class Envelope extends Module {
 
 	private transient Phase[] envPhase;
 	private transient float[] envTime;
+	private transient boolean[] gateOn;
 	private transient boolean[] releasing;
 	private transient int[] quietTicks;
 
@@ -77,7 +79,9 @@ public class Envelope extends Module {
 	public void initialize(int voices, int sampleRate) {
 		super.initialize(voices, sampleRate);
 		envPhase = new Phase[voices];
+		Arrays.fill(envPhase, Phase.RELEASED);
 		envTime = new float[voices];
+		gateOn = new boolean[voices];
 		releasing = new boolean[voices];
 		quietTicks = new int[voices];
 		if (delayCC == null) {
@@ -118,6 +122,8 @@ public class Envelope extends Module {
 		float fsustain = (float) sustain;
 		float frelease = (float) release;
 		if (input1 != null && input1.value[voice] > 0.0) {
+			boolean retriggered = !gateOn[voice];
+			gateOn[voice] = true;
 			releasing[voice] = false;
 			quietTicks[voice] = 0;
 			float highest;
@@ -126,7 +132,7 @@ public class Envelope extends Module {
 			} else {
 				highest = HIGHEST;
 			}
-			if (envPhase[voice] == Phase.RELEASED) {
+			if (retriggered || envPhase[voice] == Phase.RELEASED) {
 				if (delay > 0.0) {
 					envPhase[voice] = Phase.DELAYING;
 					envTime[voice] = 0.0f;
@@ -173,6 +179,7 @@ public class Envelope extends Module {
 				output1.value[voice] = (float) sustain;
 			}
 		} else { // gate <= 0
+			gateOn[voice] = false;
 			if (envPhase[voice] != Phase.HOLDING && envPhase[voice] != Phase.RELEASED) {
 				envPhase[voice] = Phase.RELEASED;
 			}
