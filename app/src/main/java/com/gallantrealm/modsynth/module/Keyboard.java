@@ -64,6 +64,10 @@ public class Keyboard extends Module {
 	}
 
 	public void notePress(int note, float velocity) {
+		notePress(note, velocity, true);
+	}
+
+	private void notePress(int note, float velocity, boolean allowRetrigger) {
 		if (voices <= 1 && isAnyNotePressed()) {
 			sliding = true;
 		} else {
@@ -77,7 +81,7 @@ public class Keyboard extends Module {
 		}
 		int voice = getVoice(note);
 		//System.out.println("Press: note " + note + " voice " + voice + " velociy " + velocity);
-		boolean retrigger = (voices != 1 && velocity > 0.0f && (pressed[voice] || damped[voice]));
+		boolean retrigger = (allowRetrigger && velocity > 0.0f && (pressed[voice] || damped[voice]));
 		lastNote[voice] = note;
 		voicePlaying[voice] = true;
 		voicePressOrder[voice] = ++pressCounter;
@@ -119,11 +123,11 @@ public class Keyboard extends Module {
 		}
 		if (voices <= 1) {
 			// mono/legato: shift to play the most recently pressed note still held
-			// (mono retriggers inside notePress; legato keeps the gate high)
+			// (mono retriggers; legato keeps the gate high)
 			for (int i = pressedNoteCount - 1; i >= 0; i--) {
 				int lastPressed = pressedNotes[i];
 				if (noteVelocities[lastPressed] > 0.0f) {
-					notePress(lastPressed, noteVelocities[lastPressed]);
+					notePress(lastPressed, noteVelocities[lastPressed], voices == 0);
 					return;
 				}
 			}
