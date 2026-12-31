@@ -207,25 +207,35 @@ public class Function extends Module {
 	}
 
 	public enum Func {
-		sin, cos, sqrt, abs, round, signum
+		sin(1), cos(1), sqrt(1), abs(1), round(1), signum(1), min(2), max(2);
+
+		public final int argCount;
+
+		Func(int argCount) {
+			this.argCount = argCount;
+		}
 	}
 
 	public class FuncNode implements Node {
 		Func func;
-		Node arg;
+		Node[] args;
 		public double evaluate() {
 			if (func == Func.sin) {
-				return Math.sin(arg.evaluate() * Math.PI);
+				return Math.sin(args[0].evaluate() * Math.PI);
 			} else if (func == Func.cos) {
-				return Math.cos(arg.evaluate() * Math.PI);
+				return Math.cos(args[0].evaluate() * Math.PI);
 			} else if (func == Func.sqrt) {
-				return Math.sqrt(arg.evaluate());
+				return Math.sqrt(args[0].evaluate());
 			} else if (func == Func.abs) {
-				return Math.abs(arg.evaluate());
+				return Math.abs(args[0].evaluate());
 			} else if (func == Func.round) {
-				return Math.round(arg.evaluate());
+				return Math.round(args[0].evaluate());
 			} else if (func == Func.signum) {
-				return Math.signum(arg.evaluate());
+				return Math.signum(args[0].evaluate());
+			} else if (func == Func.min) {
+				return Math.min(args[0].evaluate(), args[1].evaluate());
+			} else if (func == Func.max) {
+				return Math.max(args[0].evaluate(), args[1].evaluate());
 			}
 			return 0.0;
 		}
@@ -441,7 +451,7 @@ public class Function extends Module {
 				FuncNode node = new FuncNode();
 				node.func = func;
 				tokenizer.nextToken();
-				node.arg = parseArg(tokenizer);
+				node.args = parseArgs(tokenizer, func.argCount);
 				return node;
 			}
 		} else {
@@ -449,17 +459,26 @@ public class Function extends Module {
 		}
 	}
 
-	private Node parseArg(StreamTokenizer tokenizer) throws Exception {
+	private Node[] parseArgs(StreamTokenizer tokenizer, int expectedArgs) throws Exception {
 		if (tokenizer.ttype != '(') {
 			throw new Exception("Expected (");
 		}
 		tokenizer.nextToken();
-		Node node = parseExpression(tokenizer);
+		Node[] args = new Node[expectedArgs];
+		for (int i = 0; i < expectedArgs; i++) {
+			if (i > 0) {
+				if (tokenizer.ttype != ',') {
+					throw new Exception("Expected ,");
+				}
+				tokenizer.nextToken();
+			}
+			args[i] = parseExpression(tokenizer);
+		}
 		if (tokenizer.ttype != ')') {
 			throw new Exception("Expected )");
 		}
 		tokenizer.nextToken();
-		return node;
+		return args;
 	}
 
 	@Override
