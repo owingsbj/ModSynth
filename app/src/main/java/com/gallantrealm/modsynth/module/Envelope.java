@@ -141,7 +141,9 @@ public class Envelope extends Module {
 				}
 			}
 			if (envPhase[voice] == Phase.ATTACKING) {
-				output1.value[voice] = Math.min(highest, output1.value[voice] + DECAY_FACTOR / (fattack + DECAY_FACTOR));
+				if (output1.value[voice] < highest) {
+					output1.value[voice] = Math.min(highest, output1.value[voice] + DECAY_FACTOR / (fattack + DECAY_FACTOR));
+				}
 				if (output1.value[voice] >= highest) {
 					if (hold > 0.0) {
 						envPhase[voice] = Phase.HOLDING;
