@@ -199,11 +199,6 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 			});
 		}
 
-		// Set sustained performance mode (Android 7.0+)
-		if (Build.VERSION.SDK_INT >= 24) {
-			getWindow().setSustainedPerformanceMode(true);
-		}
-
 		// Create the synthesizer
 		int sampleRateReducer = Math.max(0, clientModel.getSampleRateReducer());
 		int nbuffers = clientModel.getNBuffers();
