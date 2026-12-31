@@ -67,6 +67,25 @@ public class FunctionTest {
 	}
 
 	@Test
+	public void testPowAndExp() throws Exception {
+		Function fn = new Function();
+		fn.x = 2.0;
+		fn.y = -1.5;
+		fn.u = 0.5;
+		fn.a = 4.0;
+
+		assertEquals(8.0, fn.parse("pow(2, 3)").evaluate(), DELTA);
+		assertEquals(2.0, fn.parse("pow(4, 0.5)").evaluate(), DELTA);
+		assertEquals(0.5, fn.parse("pow(2, -1)").evaluate(), DELTA);
+		assertEquals(16.0, fn.parse("pow(x, a)").evaluate(), DELTA);
+		assertEquals(1.0, fn.parse("exp(0)").evaluate(), DELTA);
+		assertEquals(Math.E, fn.parse("exp(1)").evaluate(), DELTA);
+		assertEquals(Math.exp(-2.0), fn.parse("exp(-u * a)").evaluate(), DELTA);
+		assertEquals(Math.exp(-1.5), fn.parse("exp(-abs(y))").evaluate(), DELTA);
+		assertEquals(4.0, fn.parse("pow(2, min(x, 3))").evaluate(), DELTA);
+	}
+
+	@Test
 	public void testInvalidArgumentCountsThrow() {
 		Function fn = new Function();
 		String[] invalidExpressions = {
@@ -76,6 +95,11 @@ public class FunctionTest {
 			"max(1, )",
 			"min(1)",
 			"min(1, 2, 3)",
+			"pow()",
+			"pow(2)",
+			"pow(2, 3, 4)",
+			"exp()",
+			"exp(1, 2)",
 			"sin(1, 2)",
 			"abs()"
 		};
