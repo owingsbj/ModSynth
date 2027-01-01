@@ -1528,4 +1528,106 @@ public class BlockSynthesisTest {
 		melody.doEnvelope(0);
 		assertEquals(0, melody.currentBeat);
 	}
+
+	private static class InitProbeModule extends Module {
+		transient Instrument owner;
+		transient boolean editingDuringInit;
+		transient boolean observeEditingDuringInit;
+
+		@Override
+		public void initialize(int voices, int sampleRate) {
+			super.initialize(voices, sampleRate);
+			if (observeEditingDuringInit && owner != null) {
+				editingDuringInit = owner.isEditing();
+			}
+		}
+
+		@Override
+		public int getInputCount() {
+			return 0;
+		}
+
+		@Override
+		public int getModCount() {
+			return 0;
+		}
+
+		@Override
+		public int getOutputCount() {
+			return 0;
+		}
+
+		@Override
+		public boolean doesSynthesis() {
+			return false;
+		}
+
+		@Override
+		public void doEnvelope(int voice) {
+		}
+
+		@Override
+		public void doSynthesis(int startVoice, int endVoice) {
+		}
+	}
+
+	@Test
+	public void testInstrumentIsEditingIsLockFreeAndClearsAfterReinitialize() throws Exception {
+		Instrument inst = new Instrument();
+		InitProbeModule probe = new InitProbeModule();
+		probe.owner = inst;
+		inst.modules.add(probe);
+		inst.initialize(SAMPLE_RATE);
+
+		// 1. setEditing(false) keeps isEditing() == true while initialize() runs, then clears it
+		inst.setEditing(true);
+		assertTrue(inst.isEditing());
+		probe.observeEditingDuringInit = true;
+		inst.setEditing(false);
+		assertTrue("isEditing() must stay true until reinitialization finishes", probe.editingDuringInit);
+		assertFalse(inst.isEditing());
+		assertTrue(inst.initialized);
+
+		// 2. isEditing() must return without blocking even when another thread holds inst's monitor
+		final boolean[] lockHeld = new boolean[1];
+		final boolean[] releaseLock = new boolean[1];
+		final boolean[] readResult = new boolean[1];
+		final Object monitor = new Object();
+
+		inst.setEditing(true);
+		Thread lockHolder = new Thread(() -> {
+			synchronized (inst) {
+				synchronized (monitor) {
+					lockHeld[0] = true;
+					monitor.notifyAll();
+					while (!releaseLock[0]) {
+						try {
+							monitor.wait();
+						} catch (InterruptedException e) {
+							Thread.currentThread().interrupt();
+							return;
+						}
+					}
+				}
+			}
+		});
+		lockHolder.start();
+		synchronized (monitor) {
+			while (!lockHeld[0]) {
+				monitor.wait(1000);
+			}
+		}
+
+		Thread reader = new Thread(() -> readResult[0] = inst.isEditing());
+		reader.start();
+		reader.join(500);
+		assertFalse("isEditing() must not block on Instrument monitor lock", reader.isAlive());
+		assertTrue(readResult[0]);
+
+		synchronized (monitor) {
+			releaseLock[0] = true;
+			monitor.notifyAll();
+		}
+		lockHolder.join(1000);
+	}
 }

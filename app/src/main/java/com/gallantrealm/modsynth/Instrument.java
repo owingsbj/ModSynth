@@ -36,7 +36,7 @@ public class Instrument extends AbstractInstrument {
 
 	// --- Transient fields
 	public transient boolean initialized;
-	public transient boolean editing;
+	public transient volatile boolean editing;
 	public transient boolean dirty;
 	public transient Keyboard keyboardModule;
 	public transient boolean scopeShowing;
@@ -206,19 +206,21 @@ public class Instrument extends AbstractInstrument {
 	}
 
 	public synchronized void setEditing(boolean edit) {
-		this.editing = edit;
-		if (!editing) {
-			// reinitialize after editing
+		if (edit) {
+			this.editing = true;
+		} else {
+			// Reinitialize before clearing editing so lock-free audio-thread reads of
+			// isEditing() never observe false while module state is being rebuilt.
 			initialized = false;
 			if (sampleRate > 0) {
 				initialize(sampleRate);
 			}
+			this.editing = false;
 		}
 	}
-	
-	public synchronized boolean isEditing() {
+
+	public boolean isEditing() {
 		return editing;
-		
 	}
 
 	public String requiresUpgrade() {
