@@ -100,8 +100,8 @@ public class Arpeggiator extends Module {
 
 	private transient Note[] notes;
 	private transient int notesPressed;
-	private boolean starting;
-	private boolean playingUp;
+	private transient boolean starting;
+	private transient boolean playingUp;
 
 	@Override
 	public void doEnvelope(int voice) {

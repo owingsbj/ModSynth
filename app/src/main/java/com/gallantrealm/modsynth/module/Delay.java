@@ -71,7 +71,7 @@ public class Delay extends Module {
 		}
 	}
 
-	private float fdelayLevel;
+	private transient float fdelayLevel;
 	
 	@Override
 	public void doEnvelope(int voice) {

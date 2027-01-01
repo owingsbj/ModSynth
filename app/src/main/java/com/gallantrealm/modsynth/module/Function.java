@@ -11,7 +11,7 @@ public class Function extends Module {
 	public double a, b, c;
 	transient double m, n, x, y, z, u, v;
 	public CC aCC, bCC, cCC;
-	double t;
+	transient double t;
 	public boolean normalizedPhase = true;
 
 	public transient Node expression;

@@ -44,7 +44,7 @@ public class LFO extends Module {
 	public boolean midiSync;
 
 	public double[] waveTable = new double[WAVE_SIZE];
-	public double wavesizeDivSamplerate;
+	public transient double wavesizeDivSamplerate;
 	public double frequency = 10;
 	public double random;
 	public boolean removedOctave = true;
@@ -247,7 +247,7 @@ public class LFO extends Module {
 		}
 	}
 	
-	long lastMidiClock, lastLastMidiClock, lastLastLastMidiClock, lastLastLastLastMidiClock;
+	transient long lastMidiClock, lastLastMidiClock, lastLastLastMidiClock, lastLastLastLastMidiClock;
 	
 	@Override
 	public void midiClock() {
