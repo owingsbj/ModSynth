@@ -154,10 +154,20 @@ public class SpectralFilter extends Module {
 			lastResonance[voice] = currentResonance;
 		}
 		step[voice] = 0;
+		subStep[voice] = 0;
 		if (mod1 != null) {
-			step[voice] = (int) (modulation * mod1.value[voice] * STEPS);
-			subStep[voice] = (int) (modulation * mod1.value[voice] * STEPS * SUBSTEPS - step[voice] * SUBSTEPS);
-			step[voice] = step[voice] < 0 ? 0 : (step[voice] >= STEPS ? STEPS - 1 : step[voice]);
+			double pos = modulation * mod1.value[voice] * STEPS;
+			if (pos <= 0.0) {
+				step[voice] = 0;
+				subStep[voice] = 0;
+			} else if (pos >= STEPS - 1) {
+				step[voice] = STEPS - 1;
+				subStep[voice] = 0;
+			} else {
+				int s = (int) pos;
+				step[voice] = s;
+				subStep[voice] = (int) ((pos - s) * SUBSTEPS);
+			}
 			if (step[voice] != lastStep[voice] && viewer != null) {
 				try {
 					viewer.getClass().getMethod("setCurrentStep", Integer.class).invoke(viewer, step[voice]);
@@ -178,7 +188,7 @@ public class SpectralFilter extends Module {
 		} else {
 			for (int voice = startVoice; voice <= endVoice; voice++) {
 				int voiceStep = step[voice];
-				int nextVoiceStep = voiceStep + 1 < STEPS - 1 ? voiceStep + 1 : voiceStep;
+				int nextVoiceStep = voiceStep + 1 < STEPS ? voiceStep + 1 : voiceStep;
 				double subStepWeight = subStep[voice] / (double) SUBSTEPS;
 				float value = 0;
 				for (int b = 0; b < BAND_GROUPS; b++) {
