@@ -556,7 +556,7 @@ public class BlockSynthesisTest {
 				if (m instanceof PCM) {
 					hasPCM = true;
 				}
-				if (m instanceof Reverb || m instanceof MultiOsc || (m instanceof Oscillator && ((Oscillator) m).noise > 0)
+				if (m instanceof MultiOsc || (m instanceof Oscillator && ((Oscillator) m).noise > 0)
 						|| (m instanceof LFO && ((LFO) m).random > 0)) {
 					hasRandomInit = true;
 				}
@@ -1149,5 +1149,238 @@ public class BlockSynthesisTest {
 			assertTrue("Crusher voice " + v + " should remain silent", bCrusher.output1.voiceSilent[v]);
 			assertTrue("Delay voice " + v + " should remain silent", bDelay.output1.voiceSilent[v]);
 		}
+	}
+
+	@Test
+	public void testReverbBlockMatchesPerSampleAcrossModes() {
+		double[][] configs = {
+				{ 0.5, 0.5, 0.9 },
+				{ 1.0, 1.0, 0.0 },
+				{ 0.8, 0.05, 0.5 },
+				{ 0.0, 0.5, 0.9 },
+				{ 0.7, 0.9, 1.0 }
+		};
+		for (double[] cfg : configs) {
+			for (boolean stereoIn : new boolean[] { false, true }) {
+				Reverb legacy = new Reverb();
+				Reverb block = new Reverb();
+				legacy.amount = cfg[0];
+				legacy.depth = cfg[1];
+				legacy.tone = cfg[2];
+				block.amount = cfg[0];
+				block.depth = cfg[1];
+				block.tone = cfg[2];
+
+				legacy.initialize(2, SAMPLE_RATE);
+				block.initialize(2, SAMPLE_RATE);
+
+				Module.Link in1 = new Module.Link(legacy, 1);
+				Module.Link in2 = new Module.Link(legacy, 2);
+				in1.initializeBuffers(2, 48);
+				in2.initializeBuffers(2, 48);
+				legacy.input1 = in1;
+				block.input1 = in1;
+				if (stereoIn) {
+					legacy.input2 = in2;
+					block.input2 = in2;
+				}
+
+				int numBlocks = 100; // 100 ms (wraps allpass and FDN lines)
+				for (int b = 0; b < numBlocks; b++) {
+					legacy.doEnvelope(0);
+					block.doEnvelope(0);
+					if (b < 20) {
+						in1.voiceSilent[0] = false;
+						in1.voiceSilent[1] = false;
+						in2.voiceSilent[0] = false;
+						in2.voiceSilent[1] = false;
+						for (int s = 0; s < 48; s++) {
+							int t = b * 48 + s;
+							in1.block[0][s] = (float) Math.sin(t * 0.09) * 0.6f;
+							in1.block[1][s] = (float) Math.sin(t * 0.17) * 0.3f;
+							in2.block[0][s] = (float) Math.cos(t * 0.11) * 0.5f;
+							in2.block[1][s] = (float) Math.cos(t * 0.23) * 0.25f;
+						}
+					} else {
+						in1.clearVoiceBlock(0, 48);
+						in1.clearVoiceBlock(1, 48);
+						in2.clearVoiceBlock(0, 48);
+						in2.clearVoiceBlock(1, 48);
+					}
+
+					float[] expectedL = new float[48];
+					float[] expectedR = new float[48];
+					for (int s = 0; s < 48; s++) {
+						for (int v = 0; v < 2; v++) {
+							in1.value[v] = in1.voiceSilent[v] ? 0.0f : in1.block[v][s];
+							in2.value[v] = in2.voiceSilent[v] ? 0.0f : in2.block[v][s];
+						}
+						legacy.doSynthesis(0, 1);
+						expectedL[s] = legacy.output1.value[0];
+						expectedR[s] = legacy.output2.value[0];
+					}
+
+					block.doSynthesisBlock(0, 1, 48);
+					String label = "Reverb cfg=" + Arrays.toString(cfg) + " stereo=" + stereoIn + " b=" + b;
+					assertAudioMatches(label + " L", expectedL, block.output1.block[0], DELTA);
+					assertAudioMatches(label + " R", expectedR, block.output2.block[0], DELTA);
+					assertEquals(expectedL[47], block.output1.value[0], DELTA);
+					assertEquals(expectedR[47], block.output2.value[0], DELTA);
+				}
+			}
+		}
+	}
+
+	@Test
+	public void testReverbStabilityStereoToneDepthAndSilenceBypass() {
+		// 1. Silence bypass when no input has arrived, and auto-sleep after tail decays
+		Reverb rev = new Reverb();
+		rev.amount = 0.6;
+		rev.depth = 0.0; // shortest RT60 (~0.10s)
+		rev.tone = 0.5;
+		rev.initialize(2, SAMPLE_RATE);
+
+		Module.Link in = new Module.Link(rev, 1);
+		in.initializeBuffers(2, 48);
+		rev.input1 = in;
+
+		// Initial silent block stays silent
+		rev.doSynthesisBlock(0, 1, 48);
+		assertTrue(rev.output1.voiceSilent[0]);
+		assertTrue(rev.output2.voiceSilent[0]);
+
+		// Feed impulse burst, verify stereo decorrelation (L != R) and audible tail
+		in.voiceSilent[0] = false;
+		in.block[0][0] = 1.0f;
+		rev.doSynthesisBlock(0, 1, 48);
+		assertFalse(rev.output1.voiceSilent[0]);
+		in.clearVoiceBlock(0, 48);
+
+		float diffLR = 0.0f;
+		float tailPeak = 0.0f;
+		for (int b = 0; b < 80; b++) { // 80 ms of tail
+			rev.doSynthesisBlock(0, 1, 48);
+			for (int s = 0; s < 48; s++) {
+				float l = rev.output1.block[0][s];
+				float r = rev.output2.block[0][s];
+				tailPeak = Math.max(tailPeak, Math.max(Math.abs(l), Math.abs(r)));
+				diffLR = Math.max(diffLR, Math.abs(l - r));
+			}
+		}
+		assertTrue("Expected audible reverb tail after impulse", tailPeak > 0.02f);
+		assertTrue("Expected stereo decorrelation from mono input", diffLR > 0.01f);
+
+		// Continue silent blocks until short tail decays and reverb enters silent bypass
+		for (int b = 0; b < 1500; b++) {
+			rev.doSynthesisBlock(0, 1, 48);
+		}
+		assertTrue("Reverb should return to voiceSilent after tail decays", rev.output1.voiceSilent[0]);
+		assertTrue("Reverb should return to voiceSilent after tail decays", rev.output2.voiceSilent[0]);
+
+		// 2. Deeper depth produces longer, higher-energy tail than shallow depth
+		double shortEnergy = measureReverbTailEnergy(0.05);
+		double longEnergy = measureReverbTailEnergy(0.85);
+		assertTrue("Expected deeper reverb to have stronger tail energy (" + longEnergy + " vs " + shortEnergy + ")",
+				longEnergy > shortEnergy * 2.0);
+
+		// 3. Darker tone (tone=0.95) attenuates high frequencies compared to bright tone (tone=0.0)
+		double brightHighEnergy = measureReverbHighFreqResponse(0.0);
+		double darkHighEnergy = measureReverbHighFreqResponse(0.95);
+		assertTrue("Expected bright tone to preserve more HF energy (" + brightHighEnergy + " vs " + darkHighEnergy + ")",
+				brightHighEnergy > darkHighEnergy * 2.0);
+
+		// 4. Extreme worst-case stability (amount=1, depth=1, tone=0, plus out-of-range params & sample rates)
+		for (int sr : new int[] { 8000, 22050, 44100, 48000, 96000 }) {
+			Reverb extreme = new Reverb();
+			extreme.amount = 1.5; // out-of-range, should clamp to 1.0
+			extreme.depth = 1.5;  // out-of-range, should clamp to 1.0
+			extreme.tone = -0.2;  // out-of-range, should clamp to 0.0
+			extreme.initialize(1, sr);
+			int bs = Module.getBlockSize(sr);
+			Module.Link eIn = new Module.Link(extreme, 1);
+			eIn.initializeBuffers(1, bs);
+			extreme.input1 = eIn;
+
+			float maxPeak = 0.0f;
+			for (int b = 0; b < 300; b++) {
+				extreme.doEnvelope(0);
+				eIn.voiceSilent[0] = false;
+				for (int s = 0; s < bs; s++) {
+					eIn.block[0][s] = ((b * bs + s) % 31 < 15) ? 1.0f : -1.0f;
+				}
+				extreme.doSynthesisBlock(0, 0, bs);
+				for (int s = 0; s < bs; s++) {
+					float l = extreme.output1.block[0][s];
+					float r = extreme.output2.block[0][s];
+					assertFalse("NaN at sr=" + sr, Float.isNaN(l) || Float.isNaN(r));
+					assertFalse("Inf at sr=" + sr, Float.isInfinite(l) || Float.isInfinite(r));
+					maxPeak = Math.max(maxPeak, Math.max(Math.abs(l), Math.abs(r)));
+				}
+			}
+			assertTrue("Unbounded reverb output at sr=" + sr + ": maxPeak=" + maxPeak, maxPeak > 0.05f && maxPeak < 4.0f);
+		}
+	}
+
+	private static double measureReverbTailEnergy(double depth) {
+		Reverb r = new Reverb();
+		r.amount = 1.0;
+		r.depth = depth;
+		r.tone = 0.5;
+		r.initialize(1, SAMPLE_RATE);
+		Module.Link in = new Module.Link(r, 1);
+		in.initializeBuffers(1, 48);
+		r.input1 = in;
+
+		// 10 ms burst
+		for (int b = 0; b < 10; b++) {
+			in.voiceSilent[0] = false;
+			for (int s = 0; s < 48; s++) {
+				in.block[0][s] = (float) Math.sin((b * 48 + s) * 0.13);
+			}
+			r.doSynthesisBlock(0, 0, 48);
+		}
+		in.clearVoiceBlock(0, 48);
+
+		// Measure tail energy between 200 ms and 400 ms after burst
+		double energy = 0.0;
+		for (int b = 0; b < 400; b++) {
+			r.doSynthesisBlock(0, 0, 48);
+			if (b >= 200) {
+				for (int s = 0; s < 48; s++) {
+					float l = r.output1.block[0][s];
+					float rd = r.output2.block[0][s];
+					energy += l * l + rd * rd;
+				}
+			}
+		}
+		return energy;
+	}
+
+	private static double measureReverbHighFreqResponse(double tone) {
+		Reverb r = new Reverb();
+		r.amount = 1.0;
+		r.depth = 0.5;
+		r.tone = tone;
+		r.initialize(1, SAMPLE_RATE);
+		Module.Link in = new Module.Link(r, 1);
+		in.initializeBuffers(1, 48);
+		r.input1 = in;
+
+		// Feed Nyquist/4 (~12 kHz) sine for 200 ms and sum output energy
+		double energy = 0.0;
+		for (int b = 0; b < 200; b++) {
+			in.voiceSilent[0] = false;
+			for (int s = 0; s < 48; s++) {
+				in.block[0][s] = (float) Math.sin((b * 48 + s) * (Math.PI * 0.5));
+			}
+			r.doSynthesisBlock(0, 0, 48);
+			if (b >= 100) {
+				for (int s = 0; s < 48; s++) {
+					float l = r.output1.block[0][s];
+					energy += l * l;
+				}
+			}
+		}
+		return energy;
 	}
 }
