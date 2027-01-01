@@ -50,6 +50,7 @@ public class ModSynthTranslator extends Translator {
 			trans.put("Chorus Width", "Ancho Coro");
 			trans.put("Portamento", "Portamento");
 			trans.put("Pitch Bend", "Pitch Bend");
+			trans.put("Semitones", "Semitonos");
 			trans.put("Velocity", "Velocidad");
 			trans.put("Expression", "Expresión");
 			trans.put("Octave", "Octava");
@@ -346,6 +347,7 @@ public class ModSynthTranslator extends Translator {
 			trans.put("Chorus Width", "Largeur Choir");
 			trans.put("Portamento", "Portamento");
 			trans.put("Pitch Bend", "Pitch Bend");
+			trans.put("Semitones", "Demi-tons");
 			trans.put("Velocity", "Vitesse");
 			trans.put("Expression", "Expression");
 			trans.put("Octave", "Octave");
@@ -641,6 +643,7 @@ public class ModSynthTranslator extends Translator {
 			trans.put("Chorus Width", "Chorbreite");
 			trans.put("Portamento", "Portamento");
 			trans.put("Pitch Bend", "Pitch Bend");
+			trans.put("Semitones", "Halbtöne");
 			trans.put("Velocity", "Dynamik ");
 			trans.put("Expression", "Ausdruck");
 			trans.put("Octave", "Oktave");
@@ -936,6 +939,7 @@ public class ModSynthTranslator extends Translator {
 			trans.put("Chorus Width", "Ширина хора");
 			trans.put("Portamento", "принимая");
 			trans.put("Pitch Bend", "Питч-бенд");
+			trans.put("Semitones", "Полутоны");
 			trans.put("Velocity", "скорость");
 			trans.put("Expression", "выражение");
 			trans.put("Octave", "октава");

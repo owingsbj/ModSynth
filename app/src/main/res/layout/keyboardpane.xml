@@ -150,20 +150,16 @@
                 android:textAppearance="?android:attr/textAppearanceMedium"
                 android:textSize="13sp" />
 
-            <de.viktorreiser.toolbox.widget.NumberPicker
-                android:id="@+id/keyboardPitchBendRangePicker"
-                android:layout_height="35dp"
+            <com.gallantrealm.android.BalanceSlider
+                android:id="@+id/keyboardPitchBend"
+                android:layout_width="fill_parent"
+                android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical"
-                android:layout_marginLeft="10dp"
-                android:layout_marginRight="10dp"
                 android:layout_weight="1"
-                android:orientation="horizontal"
-                android:textSize="13sp"
-                app:current="2"
-                app:rangeEnd="10"
-                app:rangeStart="0"
-                app:speed="1" >
-            </de.viktorreiser.toolbox.widget.NumberPicker>
+                android:max="200"
+                android:progress="100"
+                android:progressDrawable="@drawable/progress_horizontal"
+                android:thumb="@drawable/seek_thumb" />
         </TableRow>
 
         <TableRow

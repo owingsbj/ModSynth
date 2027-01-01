@@ -373,6 +373,10 @@ public class Instrument extends AbstractInstrument {
 	public void pitchBend(float bend) {
 		if (keyboardModule != null) {
 			keyboardModule.pitchBend(bend);
+			if (keyboardModule.viewer instanceof com.gallantrealm.modsynth.viewer.KeyboardViewer
+					&& ((ModuleViewer) keyboardModule.viewer).view != null) {
+				((com.gallantrealm.modsynth.viewer.KeyboardViewer) keyboardModule.viewer).updatePitchBend(bend);
+			}
 		}
 	}
 

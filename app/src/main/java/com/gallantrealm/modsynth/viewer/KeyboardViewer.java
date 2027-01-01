@@ -19,7 +19,9 @@ import android.widget.Spinner;
 import de.viktorreiser.toolbox.widget.NumberPicker;
 
 public class KeyboardViewer extends ModuleViewer {
-	
+
+	private static final int PITCH_BEND_CENTER = 100;
+
 	Keyboard module;
 
 	public KeyboardViewer(Module module, Instrument instrument) {
@@ -123,16 +125,22 @@ public class KeyboardViewer extends ModuleViewer {
 		});
 		((View)keyboardPortamento.getParent()).setOnLongClickListener(MidiControlDialog.newLongClickListener(module.portamentoCC));
 
-		final NumberPicker pitchBendRangePicker = (NumberPicker) view.findViewById(R.id.keyboardPitchBendRangePicker);
-		pitchBendRangePicker.setCurrent(module.pitchBendRange);
-		pitchBendRangePicker.setOnChangeListener(new NumberPicker.OnChangedListener() {
-			public void onChanged(NumberPicker picker, int oldVal, int newVal) {
-				module.pitchBendRange = pitchBendRangePicker.getCurrent();
-				instrument.moduleUpdated(module);
+		final SeekBar pitchBendSlider = (SeekBar) view.findViewById(R.id.keyboardPitchBend);
+		pitchBendSlider.setProgress(bendToProgress(module.getPitchBend()));
+		pitchBendSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+			public void onStopTrackingTouch(SeekBar seekBar) {
+				seekBar.setProgress(PITCH_BEND_CENTER);
+				module.pitchBend(0.0f);
+			}
+			public void onStartTrackingTouch(SeekBar seekBar) {
+			}
+			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+				if (fromUser) {
+					module.pitchBend((progress - PITCH_BEND_CENTER) / (float) PITCH_BEND_CENTER);
+				}
 			}
 		});
-		((View) pitchBendRangePicker.getParent()).setOnLongClickListener(MidiControlDialog.newLongClickListener(module.pitchBendRangeCC));
-		updatePitchBendVisibility(mainActivity.keyboardPane.getVisibility() == View.VISIBLE);
+		((View) pitchBendSlider.getParent()).setOnLongClickListener(MidiControlDialog.newPitchBendLongClickListener(module, instrument));
 
 		CheckBox sustainBox = (CheckBox) view.findViewById(R.id.keyboardSustain);
 		sustainBox.setChecked(module.getSustaining());
@@ -146,12 +154,24 @@ public class KeyboardViewer extends ModuleViewer {
 		module.dirty = false;
 	}
 
-	public void updatePitchBendVisibility(boolean onscreenKeyboardVisible) {
+	private static int bendToProgress(float bend) {
+		float clamped = Math.max(-1.0f, Math.min(1.0f, bend));
+		return Math.round((clamped + 1.0f) * PITCH_BEND_CENTER);
+	}
+
+	public void updatePitchBend(final float bend) {
 		if (view != null) {
-			View pitchBendRow = view.findViewById(R.id.keyboardPitchBendRow);
-			if (pitchBendRow != null) {
-				pitchBendRow.setVisibility(onscreenKeyboardVisible ? View.GONE : View.VISIBLE);
-			}
+			view.post(new Runnable() {
+				@Override
+				public void run() {
+					if (view != null) {
+						SeekBar pitchBendSlider = (SeekBar) view.findViewById(R.id.keyboardPitchBend);
+						if (pitchBendSlider != null) {
+							pitchBendSlider.setProgress(bendToProgress(bend));
+						}
+					}
+				}
+			});
 		}
 	}
 
@@ -199,14 +219,8 @@ public class KeyboardViewer extends ModuleViewer {
 				}
 			});
 		}
-		if (module.pitchBendRangeCC.cc == cc) {
-			view.post(new Runnable() {
-				@Override
-				public void run() {
-					final NumberPicker pitchBendRangePicker = (NumberPicker) view.findViewById(R.id.keyboardPitchBendRangePicker);
-					pitchBendRangePicker.setCurrent(module.pitchBendRange);
-				}
-			});
+		if (module.pitchBendCC != null && module.pitchBendCC.cc == cc) {
+			updatePitchBend(module.getPitchBend());
 		}
 	}
 

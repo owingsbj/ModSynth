@@ -4,6 +4,7 @@ import com.gallantrealm.android.GallantDialog;
 import com.gallantrealm.android.RangeSlider;
 import com.gallantrealm.android.Translator;
 import com.gallantrealm.modsynth.module.CC;
+import com.gallantrealm.modsynth.module.Keyboard;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Typeface;
@@ -14,10 +15,15 @@ import android.view.View.OnTouchListener;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.TextView;
 
 import de.viktorreiser.toolbox.widget.NumberPicker;
 
 public class MidiControlDialog extends GallantDialog {
+
+	public interface PitchBendRangeListener {
+		void onPitchBendRangeChanged(int range);
+	}
 
 	public static MidiControlDialog lastMidiControlDialog;
 
@@ -29,6 +35,27 @@ public class MidiControlDialog extends GallantDialog {
 				ccSelect.show();
 				lastMidiControlDialog = ccSelect;
 				return false;
+			}
+		};
+	}
+
+	public static View.OnLongClickListener newPitchBendLongClickListener(final Keyboard module, final Instrument instrument) {
+		return new View.OnLongClickListener() {
+			public boolean onLongClick(View v) {
+				final MidiControlDialog ccSelect = new MidiControlDialog(v.getContext());
+				ccSelect.setCC(module.pitchBendCC);
+				ccSelect.setPitchBendRange(module.pitchBendRange, new PitchBendRangeListener() {
+					@Override
+					public void onPitchBendRangeChanged(int range) {
+						if (module.pitchBendRange != range) {
+							module.pitchBendRange = range;
+							instrument.moduleUpdated(module);
+						}
+					}
+				});
+				ccSelect.show();
+				lastMidiControlDialog = ccSelect;
+				return true;
 			}
 		};
 	}
@@ -51,12 +78,18 @@ public class MidiControlDialog extends GallantDialog {
 
 	ClientModel clientModel = ClientModel.getClientModel();
 
+	TextView titleText;
+	View pitchBendRangeRow;
+	NumberPicker pitchBendRangePick;
 	NumberPicker controlPick;
 	RangeSlider valueRangeSlider;
 	CheckBox invertCheckBox;
 	Button okButton;
 
 	CC cc;
+	boolean showPitchBendRange;
+	int pitchBendRange;
+	PitchBendRangeListener pitchBendRangeListener;
 
 	public MidiControlDialog(Context context) {
 		super(context, R.style.Theme_Dialog);
@@ -70,6 +103,9 @@ public class MidiControlDialog extends GallantDialog {
 	protected void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
 
+		titleText = (TextView) findViewById(R.id.titleText);
+		pitchBendRangeRow = findViewById(R.id.pitchBendRangeRow);
+		pitchBendRangePick = (NumberPicker) findViewById(R.id.pitchBendRangePick);
 		controlPick = (NumberPicker) findViewById(R.id.controlPick);
 		valueRangeSlider = (RangeSlider) findViewById(R.id.valueRangeSlider);
 		invertCheckBox = (CheckBox)findViewById(R.id.invertCheckBox);
@@ -78,6 +114,17 @@ public class MidiControlDialog extends GallantDialog {
 		Typeface typeface = clientModel.getTypeface(getContext());
 		if (typeface != null) {
 			okButton.setTypeface(typeface);
+		}
+
+		if (showPitchBendRange) {
+			titleText.setText("Pitch Bend");
+			pitchBendRangeRow.setVisibility(View.VISIBLE);
+			pitchBendRangePick.setCurrent(pitchBendRange);
+			pitchBendRangePick.setOnChangeListener(new NumberPicker.OnChangedListener() {
+				public void onChanged(NumberPicker picker, int oldVal, int newVal) {
+					updatePitchBendRange();
+				}
+			});
 		}
 
 		controlPick.setCurrent(cc.cc);
@@ -106,6 +153,7 @@ public class MidiControlDialog extends GallantDialog {
 			@Override
 			public boolean onTouch(View v, MotionEvent event) {
 				updateCC();
+				updatePitchBendRange();
 				MidiControlDialog.this.dismiss();
 				MidiControlDialog.this.cancel();
 				return true;
@@ -114,6 +162,17 @@ public class MidiControlDialog extends GallantDialog {
 		});
 
 		Translator.getTranslator().translate(this.getWindow().getDecorView());
+	}
+
+	public void setPitchBendRange(int range, PitchBendRangeListener listener) {
+		this.showPitchBendRange = true;
+		this.pitchBendRange = range;
+		this.pitchBendRangeListener = listener;
+		if (pitchBendRangeRow != null) {
+			titleText.setText("Pitch Bend");
+			pitchBendRangeRow.setVisibility(View.VISIBLE);
+			pitchBendRangePick.setCurrent(range);
+		}
 	}
 
 	public void setCC(CC cc) {
@@ -141,6 +200,18 @@ public class MidiControlDialog extends GallantDialog {
 				cc.minRange = valueRangeSlider.getThumb1Value();
 				cc.maxRange = valueRangeSlider.getThumb2Value();
 				cc.invert = invertCheckBox.isChecked();
+			}
+		} catch (Exception e) {
+		}
+	}
+
+	private void updatePitchBendRange() {
+		try {
+			if (showPitchBendRange && pitchBendRangePick != null) {
+				pitchBendRange = pitchBendRangePick.getCurrent();
+				if (pitchBendRangeListener != null) {
+					pitchBendRangeListener.onPitchBendRangeChanged(pitchBendRange);
+				}
 			}
 		} catch (Exception e) {
 		}

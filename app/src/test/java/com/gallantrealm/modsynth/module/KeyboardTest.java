@@ -145,19 +145,75 @@ public class KeyboardTest {
 	}
 
 	@Test
-	public void testPitchBendRangeCC() {
+	public void testPitchBendCC() {
 		Keyboard keyboard = new Keyboard();
+		keyboard.pitchBendRange = 12;
 		keyboard.initialize(1, 44100);
-		keyboard.pitchBendRangeCC.cc = 20;
+		keyboard.pitchBendCC.cc = 20;
+
+		keyboard.notePress(12, 1.0f);
+		keyboard.doEnvelope(0);
+		float basePitch = keyboard.output1.value[0];
 
 		keyboard.updateCC(20, 0.0);
-		assertEquals(0, keyboard.pitchBendRange);
+		assertEquals(-1.0f, keyboard.getPitchBend(), DELTA);
+		keyboard.doEnvelope(0);
+		assertEquals(basePitch - 12.0f / Module.NOTES_PER_VOLT, keyboard.output1.value[0], DELTA);
 
 		keyboard.updateCC(20, 0.5);
-		assertEquals(5, keyboard.pitchBendRange);
+		assertEquals(0.0f, keyboard.getPitchBend(), DELTA);
+		keyboard.doEnvelope(0);
+		assertEquals(basePitch, keyboard.output1.value[0], DELTA);
 
 		keyboard.updateCC(20, 1.0);
-		assertEquals(10, keyboard.pitchBendRange);
+		assertEquals(1.0f, keyboard.getPitchBend(), DELTA);
+		keyboard.doEnvelope(0);
+		assertEquals(basePitch + 12.0f / Module.NOTES_PER_VOLT, keyboard.output1.value[0], DELTA);
+	}
+
+	@Test
+	public void testPitchBendCCInvertAndRange() {
+		Keyboard keyboard = new Keyboard();
+		keyboard.initialize(1, 44100);
+		keyboard.pitchBendCC.cc = 21;
+		keyboard.pitchBendCC.invert = true;
+
+		keyboard.updateCC(21, 0.0);
+		assertEquals(1.0f, keyboard.getPitchBend(), DELTA);
+
+		keyboard.updateCC(21, 1.0);
+		assertEquals(-1.0f, keyboard.getPitchBend(), DELTA);
+
+		keyboard.pitchBendCC.invert = false;
+		keyboard.pitchBendCC.minRange = 50;
+		keyboard.pitchBendCC.maxRange = 100;
+
+		keyboard.updateCC(21, 0.0);
+		assertEquals(0.0f, keyboard.getPitchBend(), DELTA);
+
+		keyboard.updateCC(21, 1.0);
+		assertEquals(1.0f, keyboard.getPitchBend(), DELTA);
+	}
+
+	@Test
+	public void testSerializationPreservesPitchBendCC() throws Exception {
+		Keyboard keyboard = new Keyboard();
+		keyboard.initialize(1, 44100);
+		keyboard.pitchBendRange = 12;
+		keyboard.pitchBendCC.cc = 7;
+		keyboard.pitchBendCC.minRange = 25;
+		keyboard.pitchBendCC.maxRange = 75;
+		keyboard.pitchBendCC.invert = true;
+
+		Keyboard restored = roundTripSerialize(keyboard);
+		restored.initialize(1, 44100);
+
+		assertEquals(12, restored.pitchBendRange);
+		assertNotNull(restored.pitchBendCC);
+		assertEquals(7, restored.pitchBendCC.cc);
+		assertEquals(25, restored.pitchBendCC.minRange);
+		assertEquals(75, restored.pitchBendCC.maxRange);
+		assertTrue(restored.pitchBendCC.invert);
 	}
 
 	private static Keyboard roundTripSerialize(Keyboard keyboard) throws Exception {

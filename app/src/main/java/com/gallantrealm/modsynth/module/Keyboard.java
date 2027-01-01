@@ -24,7 +24,7 @@ public class Keyboard extends Module {
 	public CC sustainCC;
 	public int pitchBendRange = 2;
 	public boolean pitchBendRangeSet = true;
-	public CC pitchBendRangeCC;
+	public CC pitchBendCC;
 
 //	private transient float[] prepreLevel;
 	private transient float[] preLevel;
@@ -241,6 +241,10 @@ public class Keyboard extends Module {
 		this.bend = bend;
 	}
 
+	public float getPitchBend() {
+		return bend;
+	}
+
 	public void pressure(float amount) {
 		boolean voicePressed = false;
 		int playingVoices = voices == 0 ? 1 : voices;
@@ -402,9 +406,8 @@ public class Keyboard extends Module {
 			sustainCC.setRangeLimits(0, 1);
 			sustainCC.cc = 64; //Use default sustain CC
 		}
-		if (pitchBendRangeCC == null) {
-			pitchBendRangeCC = new CC();
-			pitchBendRangeCC.setRangeLimits(0, 10);
+		if (pitchBendCC == null) {
+			pitchBendCC = new CC();
 		}
 		noteVelocities = new float[256];
 		pressedNotes = new int[256];
@@ -478,9 +481,9 @@ public class Keyboard extends Module {
 		if (sustainCC.cc == cc) {
 			setSustaining(value > 0.5);
 		}
-		if (pitchBendRangeCC.cc == cc) {
-			double v = pitchBendRangeCC.range(value);
-			pitchBendRange = Math.max(0, Math.min(10, (int) Math.round(v)));
+		if (pitchBendCC != null && pitchBendCC.cc == cc) {
+			double v = pitchBendCC.range(value);
+			pitchBend((float) (v * 2.0 - 1.0));
 		}
 	}
 
