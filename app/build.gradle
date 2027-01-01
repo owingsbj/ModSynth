@@ -13,8 +13,8 @@ android {
         applicationId "com.gallantrealm.modsynth"
         minSdk 23
         targetSdk 37
-        versionCode 806
-        versionName '8.06'
+        versionCode 807
+        versionName '8.07'
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -51,6 +51,9 @@ android {
     }
     buildFeatures {
         buildConfig = true
+    }
+    testOptions {
+        unitTests.returnDefaultValues = true
     }
 }
 
