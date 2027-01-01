@@ -48,7 +48,7 @@ public class FunctionViewer extends ModuleViewer {
 
 		final EditText algSource = (EditText) view.findViewById(R.id.algSource);
 		algSource.setText(module.expressionString);
-		if (module.expression == null) {
+		if (module.expression == null && module.expressionString != null && !module.expressionString.trim().isEmpty()) {
 			algSource.setTextColor(0xFFFF0000);
 		}
 

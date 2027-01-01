@@ -263,6 +263,18 @@ public class FunctionTest {
 	}
 
 	@Test
+	public void testEmptyAndNullExpressions() throws Exception {
+		Function fn = new Function();
+		assertNull(fn.parse(null));
+		assertNull(fn.parse(""));
+		assertNull(fn.parse("   "));
+
+		// Default newly-created Function initializes cleanly with empty expressionString
+		fn.initialize(1, 44100);
+		assertNull(fn.expression);
+	}
+
+	@Test
 	public void testInvalidArgumentCountsThrow() {
 		Function fn = new Function();
 		String[] invalidExpressions = {

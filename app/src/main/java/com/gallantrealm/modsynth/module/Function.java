@@ -294,6 +294,9 @@ public class Function extends Module {
 	 * Parse the expression. This is a C/Java style expression with ?: conditionals
 	 */
 	public Node parse(String string) throws Exception {
+		if (string == null || string.trim().isEmpty()) {
+			return null;
+		}
 		System.out.println("Parse: " + string);
 		StreamTokenizer tokenizer = new StreamTokenizer(new StringBufferInputStream(string));
 		tokenizer.lowerCaseMode(true);
@@ -583,10 +586,13 @@ public class Function extends Module {
 			}
 			normalizedPhase = true;
 		}
-		try {
-			expression = parse(expressionString);
-		} catch (Exception e) {
-			e.printStackTrace();
+		expression = null;
+		if (expressionString != null && !expressionString.trim().isEmpty()) {
+			try {
+				expression = parse(expressionString);
+			} catch (Exception e) {
+				e.printStackTrace();
+			}
 		}
 		if (aCC == null) {
 			aCC = new CC();
