@@ -744,7 +744,9 @@ public class Function extends Module {
 				if (expression != null) {
 					value = (float)expression.evaluate();
 				}
-				output1.value[voice] = value;
+				if (!Float.isNaN(value) && !Float.isInfinite(value)) {
+					output1.value[voice] = value;
+				}
 			} catch (ArithmeticException e) {
 				// protect from arithmetic exceptions that can happen
 			}

@@ -275,6 +275,48 @@ public class FunctionTest {
 	}
 
 	@Test
+	public void testDoSynthesisPreservesPreviousOutputOnNaNAndInfinity() {
+		Function fn = new Function();
+		fn.input1 = new Module.Link(fn, 0);
+		fn.input1.value = new float[2];
+
+		// NaN from sqrt(negative) preserves previous value while finite voice updates
+		fn.expressionString = "sqrt(x)";
+		fn.initialize(2, 44100);
+		fn.output1.value[0] = 0.25f;
+		fn.output1.value[1] = 0.75f;
+		fn.input1.value[0] = 4.0f;
+		fn.input1.value[1] = -1.0f;
+		fn.doSynthesis(0, 1);
+		assertEquals(2.0f, fn.output1.value[0], (float) DELTA);
+		assertEquals(0.75f, fn.output1.value[1], (float) DELTA);
+
+		// +Infinity from 1 / 0 preserves previous value
+		fn.expressionString = "1 / x";
+		fn.initialize(1, 44100);
+		fn.output1.value[0] = 0.42f;
+		fn.input1.value[0] = 0.0f;
+		fn.doSynthesis(0, 0);
+		assertEquals(0.42f, fn.output1.value[0], (float) DELTA);
+
+		// -Infinity from log(0) preserves previous value
+		fn.expressionString = "log(x)";
+		fn.initialize(1, 44100);
+		fn.output1.value[0] = -0.33f;
+		fn.input1.value[0] = 0.0f;
+		fn.doSynthesis(0, 0);
+		assertEquals(-0.33f, fn.output1.value[0], (float) DELTA);
+
+		// Float overflow from exp(200) (finite double, Infinite float) preserves previous value
+		fn.expressionString = "exp(x)";
+		fn.initialize(1, 44100);
+		fn.output1.value[0] = 0.55f;
+		fn.input1.value[0] = 200.0f;
+		fn.doSynthesis(0, 0);
+		assertEquals(0.55f, fn.output1.value[0], (float) DELTA);
+	}
+
+	@Test
 	public void testInvalidArgumentCountsThrow() {
 		Function fn = new Function();
 		String[] invalidExpressions = {
