@@ -22,9 +22,13 @@ public class Keyboard extends Module {
 	public CC tuningCC;
 	public CC octaveCC;
 	public CC sustainCC;
+	public int pitchBendRange = 2;
+	public boolean pitchBendRangeSet = true;
+	public CC pitchBendRangeCC;
 
 //	private transient float[] prepreLevel;
 	private transient float[] preLevel;
+	private transient float[] glideLevel;
 	private transient boolean[] pressed;
 	private transient float[] pressedVelocity;
 	private transient boolean[] justReleased;
@@ -347,11 +351,24 @@ public class Keyboard extends Module {
 		return voices > 1 ? voices : 1;
 	}
 
+	private void readObject(java.io.ObjectInputStream in) throws java.io.IOException, ClassNotFoundException {
+		in.defaultReadObject();
+		if (!pitchBendRangeSet) {
+			pitchBendRange = 2;
+			pitchBendRangeSet = true;
+		}
+	}
+
 	@Override
 	public void initialize(int voices, int sampleRate) {
 		super.initialize(voices, sampleRate);
+		if (!pitchBendRangeSet) {
+			pitchBendRange = 2;
+			pitchBendRangeSet = true;
+		}
 		//prepreLevel = new float[voices];
 		preLevel = new float[voices];
+		glideLevel = new float[voices];
 		pressed = new boolean[voices];
 		pressedVelocity = new float[voices];
 		justReleased = new boolean[voices];
@@ -384,6 +401,10 @@ public class Keyboard extends Module {
 			sustainCC = new CC();
 			sustainCC.setRangeLimits(0, 1);
 			sustainCC.cc = 64; //Use default sustain CC
+		}
+		if (pitchBendRangeCC == null) {
+			pitchBendRangeCC = new CC();
+			pitchBendRangeCC.setRangeLimits(0, 10);
 		}
 		noteVelocities = new float[256];
 		pressedNotes = new int[256];
@@ -420,11 +441,12 @@ public class Keyboard extends Module {
 		}
 		justReleased[voice] = false;
 		if (portamento < 0.01 || (voices == 1 && !sliding)) {
-			output1.value[voice] = preLevel[voice] + bend * 2.0f / 100.0f; // bend by 2 semitones up and down
+			glideLevel[voice] = preLevel[voice];
 		} else {
 			float p = (float) Math.pow(portamento, PORTAMENTO_RATE);
-			output1.value[voice] = output1.value[voice] * p + preLevel[voice] * (1.0f - p) + bend * 2.0f / 100.0f; // bend by 2 semitones up and down
+			glideLevel[voice] = glideLevel[voice] * p + preLevel[voice] * (1.0f - p);
 		}
+		output1.value[voice] = glideLevel[voice] + bend * pitchBendRange / 100.0f;
 	}
 
 	@Override
@@ -455,6 +477,10 @@ public class Keyboard extends Module {
 		}
 		if (sustainCC.cc == cc) {
 			setSustaining(value > 0.5);
+		}
+		if (pitchBendRangeCC.cc == cc) {
+			double v = pitchBendRangeCC.range(value);
+			pitchBendRange = Math.max(0, Math.min(10, (int) Math.round(v)));
 		}
 	}
 

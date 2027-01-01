@@ -123,6 +123,17 @@ public class KeyboardViewer extends ModuleViewer {
 		});
 		((View)keyboardPortamento.getParent()).setOnLongClickListener(MidiControlDialog.newLongClickListener(module.portamentoCC));
 
+		final NumberPicker pitchBendRangePicker = (NumberPicker) view.findViewById(R.id.keyboardPitchBendRangePicker);
+		pitchBendRangePicker.setCurrent(module.pitchBendRange);
+		pitchBendRangePicker.setOnChangeListener(new NumberPicker.OnChangedListener() {
+			public void onChanged(NumberPicker picker, int oldVal, int newVal) {
+				module.pitchBendRange = pitchBendRangePicker.getCurrent();
+				instrument.moduleUpdated(module);
+			}
+		});
+		((View) pitchBendRangePicker.getParent()).setOnLongClickListener(MidiControlDialog.newLongClickListener(module.pitchBendRangeCC));
+		updatePitchBendVisibility(mainActivity.keyboardPane.getVisibility() == View.VISIBLE);
+
 		CheckBox sustainBox = (CheckBox) view.findViewById(R.id.keyboardSustain);
 		sustainBox.setChecked(module.getSustaining());
 		sustainBox.setOnCheckedChangeListener(new CheckBox.OnCheckedChangeListener() {
@@ -133,6 +144,15 @@ public class KeyboardViewer extends ModuleViewer {
 		sustainBox.setOnLongClickListener(MidiControlDialog.newLongClickListener(module.sustainCC));
 
 		module.dirty = false;
+	}
+
+	public void updatePitchBendVisibility(boolean onscreenKeyboardVisible) {
+		if (view != null) {
+			View pitchBendRow = view.findViewById(R.id.keyboardPitchBendRow);
+			if (pitchBendRow != null) {
+				pitchBendRow.setVisibility(onscreenKeyboardVisible ? View.GONE : View.VISIBLE);
+			}
+		}
 	}
 
 	@Override
@@ -176,6 +196,15 @@ public class KeyboardViewer extends ModuleViewer {
 				public void run() {
 					final CheckBox sustainCheckBox = (CheckBox) view.findViewById(R.id.keyboardSustain);
 					sustainCheckBox.setChecked(module.getSustaining());
+				}
+			});
+		}
+		if (module.pitchBendRangeCC.cc == cc) {
+			view.post(new Runnable() {
+				@Override
+				public void run() {
+					final NumberPicker pitchBendRangePicker = (NumberPicker) view.findViewById(R.id.keyboardPitchBendRangePicker);
+					pitchBendRangePicker.setCurrent(module.pitchBendRange);
 				}
 			});
 		}

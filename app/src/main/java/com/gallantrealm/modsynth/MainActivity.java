@@ -60,6 +60,7 @@ import com.gallantrealm.modsynth.theme.SpaceTheme;
 import com.gallantrealm.modsynth.theme.SunsetTheme;
 import com.gallantrealm.modsynth.theme.TropicalTheme;
 import com.gallantrealm.modsynth.theme.WoodTheme;
+import com.gallantrealm.modsynth.viewer.KeyboardViewer;
 import com.gallantrealm.modsynth.viewer.MelodyViewer;
 import com.gallantrealm.modsynth.viewer.ModuleViewer;
 import com.gallantrealm.modsynth.viewer.OutputViewer;
@@ -236,6 +237,7 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					public void run() {
 						System.out.println(">MainActivity.onDeviceAttached");
 						keyboardPane.setVisibility(View.GONE);
+						updateKeyboardViewerPitchBendVisibility();
 						Toast.makeText(MainActivity.this, deviceName + " attached", Toast.LENGTH_LONG).show();
 						System.out.println("<MainActivity.onDeviceAttached");
 					}
@@ -246,9 +248,10 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					@Override
 					public void run() {
 						System.out.println(">MainActivity.onDeviceDetached");
-						if (((Instrument)synth.getInstrument()).getKeyboardModule() != null) {
+						if (synth.getInstrument() != null && ((Instrument) synth.getInstrument()).getKeyboardModule() != null) {
 							keyboardPane.setVisibility(View.VISIBLE);
 						}
+						updateKeyboardViewerPitchBendVisibility();
 						Toast.makeText(MainActivity.this, deviceName + " detached", Toast.LENGTH_LONG).show();
 						System.out.println("<MainActivity.onDeviceDetached");
 					}
@@ -1342,9 +1345,9 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 				for (Module module : instrument.modules) {
 					((ModuleViewer) module.getViewer(instrument)).dropView();
 				}
-				if (instrument.getKeyboardModule() == null) {
+				if (instrument.getKeyboardModule() == null || midi.isMidiDeviceAttached()) {
 					keyboardPane.setVisibility(View.GONE);
-				} else if (!midi.isMidiDeviceAttached()) {
+				} else {
 					keyboardPane.setVisibility(View.VISIBLE);
 				}
 				selectModule(((Instrument) synth.getInstrument()).selectedModule);
@@ -1457,6 +1460,10 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					} else {
 						noModSelectedText.setVisibility(View.VISIBLE);
 					}
+					if (module instanceof Keyboard) {
+						((KeyboardViewer) module.getViewer((Instrument) synth.getInstrument()))
+								.updatePitchBendVisibility(keyboardPane.getVisibility() == View.VISIBLE);
+					}
 					if (module instanceof Output) {
 						scope = ((OutputViewer) module.getViewer((Instrument) synth.getInstrument())).scope;
 					} else {
@@ -1467,6 +1474,17 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 				}
 			}
 		});
+	}
+
+	private void updateKeyboardViewerPitchBendVisibility() {
+		Instrument instrument = (Instrument) synth.getInstrument();
+		if (instrument != null) {
+			Keyboard keyboardModule = instrument.getKeyboardModule();
+			if (keyboardModule != null && keyboardModule.viewer instanceof KeyboardViewer) {
+				((KeyboardViewer) keyboardModule.viewer)
+						.updatePitchBendVisibility(keyboardPane.getVisibility() == View.VISIBLE);
+			}
+		}
 	}
 
 	@Override

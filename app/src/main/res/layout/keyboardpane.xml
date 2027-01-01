@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="fill_parent"
     android:layout_height="fill_parent"
-    android:orientation="vertical" >
+    android:fillViewport="true"
+    android:scrollbarStyle="insideInset" >
 
     <TableLayout
         android:layout_width="fill_parent"
-        android:layout_height="fill_parent"
-        android:gravity="center_vertical" >
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:stretchColumns="1" >
 
         <TableRow
             android:layout_width="fill_parent"
@@ -17,7 +19,8 @@
 
             <TextView
                 android:layout_width="wrap_content"
-                android:layout_height="fill_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
                 android:gravity="center_vertical"
                 android:shadowColor="#80000000"
                 android:shadowDx="2"
@@ -42,10 +45,11 @@
 
             <TextView
                 android:layout_width="wrap_content"
-                android:layout_height="fill_parent"
-                android:layout_marginBottom="10dp"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_marginBottom="4dp"
                 android:layout_marginRight="5dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="4dp"
                 android:gravity="center_vertical"
                 android:shadowColor="#80000000"
                 android:shadowDx="2"
@@ -78,10 +82,11 @@
 
             <TextView
                 android:layout_width="wrap_content"
-                android:layout_height="fill_parent"
-                android:layout_marginBottom="10dp"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_marginBottom="4dp"
                 android:layout_marginRight="5dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="4dp"
                 android:gravity="center_vertical"
                 android:text="Tuning"
                 android:textAppearance="?android:attr/textAppearanceMedium"
@@ -102,7 +107,8 @@
 
             <TextView
                 android:layout_width="wrap_content"
-                android:layout_height="fill_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
                 android:gravity="center_vertical"
                 android:shadowColor="#80000000"
                 android:shadowDx="2"
@@ -115,7 +121,7 @@
             <com.gallantrealm.android.Slider
                 android:id="@+id/keyboardPortamento"
                 android:layout_width="fill_parent"
-                android:layout_height="fill_parent"
+                android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical"
                 android:layout_weight="1"
                 android:max="99"
@@ -124,12 +130,50 @@
         </TableRow>
 
         <TableRow
+            android:id="@+id/keyboardPitchBendRow"
             android:layout_height="wrap_content"
             android:layout_weight="1" >
 
             <TextView
                 android:layout_width="wrap_content"
-                android:layout_height="fill_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
+                android:layout_marginBottom="4dp"
+                android:layout_marginRight="5dp"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:shadowColor="#80000000"
+                android:shadowDx="2"
+                android:shadowDy="2"
+                android:shadowRadius="1"
+                android:text="Pitch Bend"
+                android:textAppearance="?android:attr/textAppearanceMedium"
+                android:textSize="13sp" />
+
+            <de.viktorreiser.toolbox.widget.NumberPicker
+                android:id="@+id/keyboardPitchBendRangePicker"
+                android:layout_height="35dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginLeft="10dp"
+                android:layout_marginRight="10dp"
+                android:layout_weight="1"
+                android:orientation="horizontal"
+                android:textSize="13sp"
+                app:current="2"
+                app:rangeEnd="10"
+                app:rangeStart="0"
+                app:speed="1" >
+            </de.viktorreiser.toolbox.widget.NumberPicker>
+        </TableRow>
+
+        <TableRow
+            android:layout_height="wrap_content"
+            android:layout_weight="1" >
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
                 android:gravity="center_vertical"
                 android:shadowColor="#80000000"
                 android:shadowDx="2"
@@ -141,7 +185,8 @@
 
             <LinearLayout
                 android:layout_width="wrap_content"
-                android:layout_height="fill_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_vertical"
                 android:layout_weight="1" >
 
                 <View
@@ -152,11 +197,11 @@
                 <CheckBox
                     android:id="@+id/keyboardSustain"
                     android:layout_width="wrap_content"
-                    android:layout_height="fill_parent"
+                    android:layout_height="wrap_content"
                     android:layout_gravity="center_horizontal"
                     android:minHeight="5dp"
                     android:minWidth="100dp"
-	                android:button="@drawable/btn_check"
+                    android:button="@drawable/btn_check"
                     android:shadowColor="#80000000"
                     android:shadowDx="2"
                     android:shadowDy="2"
@@ -168,9 +213,9 @@
                     android:layout_width="1dp"
                     android:layout_height="1dp"
                     android:layout_weight="1" />
-                
-                </LinearLayout>
+
+            </LinearLayout>
         </TableRow>
     </TableLayout>
 
-</LinearLayout>
+</ScrollView>
