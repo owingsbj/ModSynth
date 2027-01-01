@@ -226,6 +226,23 @@ public class FunctionTest {
 	}
 
 	@Test
+	public void testFloorAndCeil() throws Exception {
+		Function fn = new Function();
+		fn.x = 2.7;
+		fn.y = -2.3;
+
+		assertEquals(2.0, fn.parse("floor(2.7)").evaluate(), DELTA);
+		assertEquals(-3.0, fn.parse("floor(-2.3)").evaluate(), DELTA);
+		assertEquals(2.0, fn.parse("FLOOR(x)").evaluate(), DELTA);
+		assertEquals(0.7, fn.parse("x - floor(x)").evaluate(), DELTA);
+
+		assertEquals(3.0, fn.parse("ceil(2.1)").evaluate(), DELTA);
+		assertEquals(-2.0, fn.parse("ceil(-2.3)").evaluate(), DELTA);
+		assertEquals(-2.0, fn.parse("CEIL(y)").evaluate(), DELTA);
+		assertEquals(3.0, fn.parse("ceil(3.0)").evaluate(), DELTA);
+	}
+
+	@Test
 	public void testInvalidArgumentCountsThrow() {
 		Function fn = new Function();
 		String[] invalidExpressions = {
@@ -244,6 +261,10 @@ public class FunctionTest {
 			"log(1, 2)",
 			"log10()",
 			"log10(1, 2)",
+			"floor()",
+			"floor(1, 2)",
+			"ceil()",
+			"ceil(1, 2)",
 			"tan()",
 			"tan(1, 2)",
 			"asin()",

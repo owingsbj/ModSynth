@@ -212,7 +212,7 @@ public class Function extends Module {
 	private static final double INV_TWO_PI = 1.0 / TWO_PI;
 
 	public enum Func {
-		sin(1), cos(1), tan(1), asin(1), acos(1), atan(1), sinh(1), cosh(1), tanh(1), asinh(1), acosh(1), atanh(1), sqrt(1), abs(1), round(1), signum(1), exp(1), log(1), log10(1), min(2), max(2), pow(2), atan2(2);
+		sin(1), cos(1), tan(1), asin(1), acos(1), atan(1), sinh(1), cosh(1), tanh(1), asinh(1), acosh(1), atanh(1), sqrt(1), abs(1), round(1), floor(1), ceil(1), signum(1), exp(1), log(1), log10(1), min(2), max(2), pow(2), atan2(2);
 
 		public final int argCount;
 
@@ -258,6 +258,10 @@ public class Function extends Module {
 				return Math.abs(args[0].evaluate());
 			} else if (func == Func.round) {
 				return Math.round(args[0].evaluate());
+			} else if (func == Func.floor) {
+				return Math.floor(args[0].evaluate());
+			} else if (func == Func.ceil) {
+				return Math.ceil(args[0].evaluate());
 			} else if (func == Func.signum) {
 				return Math.signum(args[0].evaluate());
 			} else if (func == Func.exp) {
