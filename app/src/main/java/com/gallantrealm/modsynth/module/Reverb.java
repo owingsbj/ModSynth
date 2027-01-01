@@ -59,6 +59,8 @@ public class Reverb extends Module {
 	private transient float tone2;
 	private transient float famount;
 	private transient double lastDepth;
+	private transient float[] mixLeft;
+	private transient float[] mixRight;
 
 	@Override
 	public void initialize(int voices, int sampleRate) {
@@ -73,6 +75,9 @@ public class Reverb extends Module {
 		fp_delayTimes = new int[NDELAYS];
 		delayTableL = new float[delayLength];
 		delayTableR = new float[delayLength];
+		int blockSize = getBlockSize(sampleRate);
+		mixLeft = new float[blockSize];
+		mixRight = new float[blockSize];
 		currentIndex = 0;
 		lastLeftValue = 0.0f;
 		lastRightValue = 0.0f;
@@ -149,6 +154,104 @@ public class Reverb extends Module {
 		delayTableL[ci] = sample1 + wet2 * 0.5f;
 		delayTableR[ci] = sample2 + wet1 * 0.5f;
 		currentIndex = ci;
+	}
+
+	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link in1 = input1;
+		Link in2 = input2;
+		Link out1 = output1;
+		Link out2 = output2;
+		for (int voice = Math.max(1, startVoice); voice <= endVoice; voice++) {
+			out1.clearVoiceBlock(voice, blockSize);
+			out2.clearVoiceBlock(voice, blockSize);
+		}
+		float[] mL = mixLeft;
+		float[] mR = mixRight;
+		for (int s = 0; s < blockSize; s++) {
+			mL[s] = 0.0f;
+			mR[s] = 0.0f;
+		}
+		if (in1 != null) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				if (!in1.voiceSilent[voice]) {
+					float[] in = in1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						mL[s] += in[s];
+					}
+				}
+			}
+		}
+		if (in2 != null) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				if (!in2.voiceSilent[voice]) {
+					float[] in = in2.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						mR[s] += in[s];
+					}
+				}
+			}
+		} else {
+			System.arraycopy(mL, 0, mR, 0, blockSize);
+		}
+
+		int dLen = delayLength;
+		int ci = currentIndex;
+		float[] dtL = delayTableL;
+		float[] dtR = delayTableR;
+		int[] dTimes = fp_delayTimes;
+		float[] dVols = delayVolumeCoefficients;
+		float llv = lastLeftValue;
+		float lrv = lastRightValue;
+		float t2 = tone2;
+		float invT2 = 1.0f - t2;
+		float amt = famount;
+		float invAmt = 1.0f - amt;
+		float[] outL0 = out1.block[0];
+		float[] outR0 = out2.block[0];
+
+		for (int s = 0; s < blockSize; s++) {
+			float sample1 = mL[s];
+			float sample2 = mR[s];
+			ci--;
+			if (ci < 0) {
+				ci = dLen - 1;
+			}
+			float reverbLeft = 0.0f;
+			float reverbRight = 0.0f;
+			for (int i = 0; i < NDELAYS; i += 4) {
+				int dil1 = ci + dTimes[i];
+				if (dil1 >= dLen) dil1 -= dLen;
+				reverbLeft += dVols[i] * dtL[dil1];
+
+				int dir1 = ci + dTimes[i + 1];
+				if (dir1 >= dLen) dir1 -= dLen;
+				reverbRight += dVols[i + 1] * dtR[dir1];
+
+				int dil2 = ci + dTimes[i + 2];
+				if (dil2 >= dLen) dil2 -= dLen;
+				reverbLeft -= dVols[i + 2] * dtL[dil2];
+
+				int dir2 = ci + dTimes[i + 3];
+				if (dir2 >= dLen) dir2 -= dLen;
+				reverbRight -= dVols[i + 3] * dtR[dir2];
+			}
+			reverbLeft = llv * t2 + reverbLeft * invT2;
+			reverbRight = lrv * t2 + reverbRight * invT2;
+			llv = reverbLeft;
+			lrv = reverbRight;
+			float wet1 = amt * reverbLeft;
+			float wet2 = amt * reverbRight;
+			outL0[s] = invAmt * sample1 + wet1;
+			outR0[s] = invAmt * sample2 + wet2;
+			dtL[ci] = sample1 + wet2 * 0.5f;
+			dtR[ci] = sample2 + wet1 * 0.5f;
+		}
+		currentIndex = ci;
+		lastLeftValue = llv;
+		lastRightValue = lrv;
+		out1.voiceSilent[0] = false;
+		out2.voiceSilent[0] = false;
 	}
 
 	@Override

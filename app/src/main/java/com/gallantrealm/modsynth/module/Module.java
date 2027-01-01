@@ -1,6 +1,7 @@
 package com.gallantrealm.modsynth.module;
 
 import java.io.Serializable;
+import java.util.Arrays;
 import com.gallantrealm.modsynth.Instrument;
 
 public abstract class Module implements Serializable {
@@ -36,10 +37,64 @@ public abstract class Module implements Serializable {
 		public int outputN;
 
 		public transient float[] value;
+		public transient float[][] block;
+		public transient boolean[] voiceSilent;
+		public transient float[] filledValue;
 
 		public Link(Module module, int outputN) {
 			this.module = module;
 			this.outputN = outputN;
+		}
+
+		public void initializeBuffers(int voices, int blockSize) {
+			value = new float[voices];
+			block = new float[voices][blockSize];
+			voiceSilent = new boolean[voices];
+			Arrays.fill(voiceSilent, true);
+			filledValue = new float[voices];
+			Arrays.fill(filledValue, Float.NaN);
+		}
+
+		public void clearVoiceBlock(int voice, int blockSize) {
+			if (!voiceSilent[voice]) {
+				float[] buf = block[voice];
+				for (int s = 0; s < blockSize; s++) {
+					buf[s] = 0.0f;
+				}
+				value[voice] = 0.0f;
+				filledValue[voice] = 0.0f;
+				voiceSilent[voice] = true;
+			}
+		}
+
+		public void syncBlockFromValue(int voices, int blockSize) {
+			for (int voice = 0; voice < voices; voice++) {
+				float v = value[voice];
+				if (v == 0.0f) {
+					if (!voiceSilent[voice]) {
+						float[] buf = block[voice];
+						for (int s = 0; s < blockSize; s++) {
+							buf[s] = 0.0f;
+						}
+						voiceSilent[voice] = true;
+					}
+					filledValue[voice] = 0.0f;
+				} else if (filledValue[voice] != v) {
+					float[] buf = block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						buf[s] = v;
+					}
+					filledValue[voice] = v;
+					voiceSilent[voice] = false;
+				}
+			}
+		}
+
+		public void syncValueFromBlock(int voices, int blockSize) {
+			int last = blockSize - 1;
+			for (int voice = 0; voice < voices; voice++) {
+				value[voice] = voiceSilent[voice] ? 0.0f : block[voice][last];
+			}
 		}
 
 		public String toString() {
@@ -172,6 +227,10 @@ public abstract class Module implements Serializable {
 		return 1;
 	}
 
+	public static int getBlockSize(int sampleRate) {
+		return (sampleRate > 0) ? Math.max(1, sampleRate / Instrument.ENVELOPE_RATE) : 1;
+	}
+
 	public void initialize(int voices, int sampleRate) {
 		this.sampleRate = sampleRate;
 		if (!modLinks) {
@@ -185,10 +244,11 @@ public abstract class Module implements Serializable {
 		if (output3 == null) {
 			output3 = new Link(this, 3);
 		}
+		int blockSize = getBlockSize(sampleRate);
 		for (int i = 0; i < getOutputCount(); i++) {
 			Link link = getOutput(i);
 			if (link != null) {
-				link.value = new float[voices];
+				link.initializeBuffers(voices, blockSize);
 			}
 		}
 	}
@@ -228,6 +288,45 @@ public abstract class Module implements Serializable {
 	public abstract void doEnvelope(int voice);
 
 	public abstract void doSynthesis(int startVoice, int endVoice);
+
+	/**
+	 * Block-based synthesis across {@code blockSize} samples for voices {@code [startVoice, endVoice]}.
+	 * Subclasses override this for tight, cache-friendly per-block inner loops.
+	 */
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		int inCount = getInputCount();
+		int outCount = getOutputCount();
+		for (int s = 0; s < blockSize; s++) {
+			for (int i = 0; i < inCount; i++) {
+				Link in = getInput(i);
+				if (in != null) {
+					for (int v = startVoice; v <= endVoice; v++) {
+						in.value[v] = in.block[v][s];
+					}
+				}
+			}
+			if (mod1 != null) {
+				for (int v = startVoice; v <= endVoice; v++) {
+					mod1.value[v] = mod1.block[v][s];
+				}
+			}
+			if (mod2 != null) {
+				for (int v = startVoice; v <= endVoice; v++) {
+					mod2.value[v] = mod2.block[v][s];
+				}
+			}
+			doSynthesis(startVoice, endVoice);
+			for (int o = 0; o < outCount; o++) {
+				Link out = getOutput(o);
+				if (out != null) {
+					for (int v = startVoice; v <= endVoice; v++) {
+						out.block[v][s] = out.value[v];
+						out.voiceSilent[v] = false;
+					}
+				}
+			}
+		}
+	}
 	
 	/**
 	 * Allows optimization to avoid calling doSynthesis.

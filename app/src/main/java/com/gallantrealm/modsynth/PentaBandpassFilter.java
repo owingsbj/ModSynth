@@ -117,6 +117,15 @@ public final class PentaBandpassFilter {
 		aaa5 = (1.0 - alpha5) * invA5;
 	}
 
+	public final boolean isSilent() {
+		return Math.abs(xx) < 1e-12 && Math.abs(xxx) < 1e-12
+				&& Math.abs(yy1) < 1e-12 && Math.abs(yyy1) < 1e-12
+				&& Math.abs(yy2) < 1e-12 && Math.abs(yyy2) < 1e-12
+				&& Math.abs(yy3) < 1e-12 && Math.abs(yyy3) < 1e-12
+				&& Math.abs(yy4) < 1e-12 && Math.abs(yyy4) < 1e-12
+				&& Math.abs(yy5) < 1e-12 && Math.abs(yyy5) < 1e-12;
+	}
+
 	// perform one filtering step
 	public final double filter(double x, double l1, double l2, double l3, double l4, double l5) {
 		double dx = x - xxx;
@@ -138,5 +147,78 @@ public final class PentaBandpassFilter {
 		yy4 = y4;
 		yy5 = y5;
 		return l1 * y1 + l2 * y2 + l3 * y3 + l4 * y4 + l5 * y5;
+	}
+
+	// perform a block of filtering steps keeping state and coefficients in locals
+	public final void filterBlock(float[] in, double[] accum, int blockSize,
+			double[] levels, double[] steps, int offset) {
+		double l1 = levels[offset];
+		double l2 = levels[offset + 1];
+		double l3 = levels[offset + 2];
+		double l4 = levels[offset + 3];
+		double l5 = levels[offset + 4];
+		double s1 = steps[offset];
+		double s2 = steps[offset + 1];
+		double s3 = steps[offset + 2];
+		double s4 = steps[offset + 3];
+		double s5 = steps[offset + 4];
+
+		double b1 = this.b1, b2 = this.b2, b3 = this.b3, b4 = this.b4, b5 = this.b5;
+		double aa1 = this.aa1, aa2 = this.aa2, aa3 = this.aa3, aa4 = this.aa4, aa5 = this.aa5;
+		double aaa1 = this.aaa1, aaa2 = this.aaa2, aaa3 = this.aaa3, aaa4 = this.aaa4, aaa5 = this.aaa5;
+		double xx = this.xx, xxx = this.xxx;
+		double yy1 = this.yy1, yy2 = this.yy2, yy3 = this.yy3, yy4 = this.yy4, yy5 = this.yy5;
+		double yyy1 = this.yyy1, yyy2 = this.yyy2, yyy3 = this.yyy3, yyy4 = this.yyy4, yyy5 = this.yyy5;
+
+		for (int s = 0; s < blockSize; s++) {
+			l1 += s1;
+			l2 += s2;
+			l3 += s3;
+			l4 += s4;
+			l5 += s5;
+			double x = in[s];
+			double dx = x - xxx;
+			double y1 = b1 * dx - aa1 * yy1 - aaa1 * yyy1;
+			double y2 = b2 * dx - aa2 * yy2 - aaa2 * yyy2;
+			double y3 = b3 * dx - aa3 * yy3 - aaa3 * yyy3;
+			double y4 = b4 * dx - aa4 * yy4 - aaa4 * yyy4;
+			double y5 = b5 * dx - aa5 * yy5 - aaa5 * yyy5;
+			xxx = xx;
+			xx = x;
+			yyy1 = yy1;
+			yyy2 = yy2;
+			yyy3 = yy3;
+			yyy4 = yy4;
+			yyy5 = yy5;
+			yy1 = y1;
+			yy2 = y2;
+			yy3 = y3;
+			yy4 = y4;
+			yy5 = y5;
+			accum[s] += l1 * y1 + l2 * y2 + l3 * y3 + l4 * y4 + l5 * y5;
+		}
+
+		this.xx = xx;
+		this.xxx = xxx;
+		this.yy1 = yy1;
+		this.yy2 = yy2;
+		this.yy3 = yy3;
+		this.yy4 = yy4;
+		this.yy5 = yy5;
+		this.yyy1 = yyy1;
+		this.yyy2 = yyy2;
+		this.yyy3 = yyy3;
+		this.yyy4 = yyy4;
+		this.yyy5 = yyy5;
+		this.y1 = yy1;
+		this.y2 = yy2;
+		this.y3 = yy3;
+		this.y4 = yy4;
+		this.y5 = yy5;
+		levels[offset] = l1;
+		levels[offset + 1] = l2;
+		levels[offset + 2] = l3;
+		levels[offset + 3] = l4;
+		levels[offset + 4] = l5;
 	}
 }

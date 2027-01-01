@@ -1,0 +1,1153 @@
+package com.gallantrealm.modsynth;
+
+import com.gallantrealm.modsynth.module.Amp;
+import com.gallantrealm.modsynth.module.Compressor;
+import com.gallantrealm.modsynth.module.Crusher;
+import com.gallantrealm.modsynth.module.Delay;
+import com.gallantrealm.modsynth.module.Envelope;
+import com.gallantrealm.modsynth.module.Filter;
+import com.gallantrealm.modsynth.module.Function;
+import com.gallantrealm.modsynth.module.Glide;
+import com.gallantrealm.modsynth.module.Keyboard;
+import com.gallantrealm.modsynth.module.LFO;
+import com.gallantrealm.modsynth.module.Mixer;
+import com.gallantrealm.modsynth.module.Module;
+import com.gallantrealm.modsynth.module.MultiOsc;
+import com.gallantrealm.modsynth.module.Operator;
+import com.gallantrealm.modsynth.module.Oscillator;
+import com.gallantrealm.modsynth.module.Output;
+import com.gallantrealm.modsynth.module.PCM;
+import com.gallantrealm.modsynth.module.Pan;
+import com.gallantrealm.modsynth.module.Reverb;
+import com.gallantrealm.modsynth.module.SampleHold;
+import com.gallantrealm.modsynth.module.SpectralFilter;
+
+import org.junit.Test;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.util.Arrays;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+public class BlockSynthesisTest {
+
+	private static final int SAMPLE_RATE = 48000;
+	private static final float DELTA = 1e-4f;
+
+	/**
+	 * Runs the legacy per-sample path (blockSize == 1, calling doSynthesis per sample directly)
+	 * on an Instrument and returns interleaved stereo samples [L0, R0, L1, R1, ...].
+	 */
+	private static float[] runLegacyPerSample(Instrument inst, int totalSamples) {
+		float[] out = new float[totalSamples * 2];
+		int envDiv = Math.max(1, SAMPLE_RATE / Instrument.ENVELOPE_RATE);
+		int t = 0;
+		for (int i = 0; i < totalSamples; i++) {
+			int voices = inst.voiceCount;
+			t++;
+			inst.outputModule.fleft = 0.0f;
+			inst.outputModule.fright = 0.0f;
+			for (int m = 0; m < inst.synthesisModuleCount; m++) {
+				inst.synthesisModules[m].doSynthesis(0, voices - 1);
+			}
+			out[2 * i] = inst.outputModule.fleft;
+			out[2 * i + 1] = inst.outputModule.fright;
+			if (t >= envDiv) {
+				t = 0;
+				for (int m = 0; m < inst.moduleCount; m++) {
+					Module module = inst.envelopeModules[m];
+					for (int voice = 0; voice < voices; voice++) {
+						module.doEnvelope(voice);
+					}
+				}
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * Runs the new block-based Instrument.generate(float[]) path and returns interleaved stereo samples.
+	 */
+	private static float[] runBlockGenerate(Instrument inst, int totalSamples) {
+		float[] out = new float[totalSamples * 2];
+		float[] sample = new float[2];
+		for (int i = 0; i < totalSamples; i++) {
+			inst.generate(sample);
+			out[2 * i] = sample[0];
+			out[2 * i + 1] = sample[1];
+		}
+		return out;
+	}
+
+	private static Instrument cloneInstrument(Instrument original) throws Exception {
+		ByteArrayOutputStream baos = new ByteArrayOutputStream();
+		try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
+			oos.writeObject(original);
+		}
+		try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(baos.toByteArray()))) {
+			return (Instrument) ois.readObject();
+		}
+	}
+
+	private static void assertAudioMatches(String label, float[] expected, float[] actual, float tolerance) {
+		assertEquals(label + " length", expected.length, actual.length);
+		float maxDiff = 0.0f;
+		int maxIdx = -1;
+		for (int i = 0; i < expected.length; i++) {
+			assertFalse(label + " NaN at " + i, Float.isNaN(actual[i]));
+			assertFalse(label + " Inf at " + i, Float.isInfinite(actual[i]));
+			float diff = Math.abs(expected[i] - actual[i]);
+			if (diff > maxDiff) {
+				maxDiff = diff;
+				maxIdx = i;
+			}
+		}
+		assertTrue(label + " maxDiff=" + maxDiff + " at idx=" + maxIdx
+				+ " (expected=" + (maxIdx >= 0 ? expected[maxIdx] : 0)
+				+ ", actual=" + (maxIdx >= 0 ? actual[maxIdx] : 0) + ")",
+				maxDiff <= tolerance);
+	}
+
+	@Test
+	public void testSubtractiveSynthChainMatchesPerSample() throws Exception {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		kb.voices = 4;
+		Envelope env = new Envelope();
+		env.attack = 0.01;
+		env.decay = 0.1;
+		env.sustain = 0.6;
+		env.release = 0.05;
+		Oscillator osc1 = new Oscillator();
+		osc1.waveForm = Oscillator.WaveForm.SAWTOOTH_WAVE;
+		Oscillator osc2 = new Oscillator();
+		osc2.waveForm = Oscillator.WaveForm.PULSE_WAVE;
+		osc2.duty = 0.35;
+		LFO lfo = new LFO();
+		lfo.waveForm = LFO.WaveForm.SINE_WAVE;
+		lfo.frequency = 6.0;
+		Mixer mixer = new Mixer();
+		mixer.level1 = 0.6;
+		mixer.level2 = 0.4;
+		Filter filter = new Filter();
+		filter.filterType = BiQuadraticFilter.Type.LOWPASS;
+		filter.cutoff = 0.45;
+		filter.resonance = 2.0;
+		filter.sweep = 0.3;
+		Amp amp = new Amp();
+		amp.volume = 0.8;
+		amp.tone = 0.25;
+		Pan pan = new Pan();
+		pan.balance = 0.4;
+		pan.modulation = 0.2;
+		Delay delay = new Delay();
+		delay.delayTime = 0.02;
+		delay.delayLevel = 0.35;
+		delay.feedback = 0.25;
+		Output output = new Output();
+
+		env.input1 = kb.output2;
+		osc1.input1 = kb.output1;
+		osc2.input1 = kb.output1;
+		osc2.mod1 = lfo.output1;
+		mixer.input1 = osc1.output1;
+		mixer.input2 = osc2.output1;
+		filter.input1 = mixer.output1;
+		filter.mod1 = env.output1;
+		amp.input1 = filter.output1;
+		amp.mod1 = env.output1;
+		pan.input1 = amp.output1;
+		pan.mod1 = lfo.output1;
+		delay.input1 = pan.output1;
+		output.input1 = delay.output1;
+		output.input2 = pan.output2;
+
+		inst.modules.addAll(Arrays.asList(output, delay, pan, amp, filter, mixer, osc2, osc1, lfo, env, kb));
+
+		Instrument legacyInst = cloneInstrument(inst);
+		Instrument blockInst = cloneInstrument(inst);
+
+		legacyInst.initialize(SAMPLE_RATE);
+		blockInst.initialize(SAMPLE_RATE);
+		assertEquals(48, blockInst.getBlockSize());
+
+		legacyInst.notePress(36, 0.9f);
+		legacyInst.notePress(43, 0.7f);
+		blockInst.notePress(36, 0.9f);
+		blockInst.notePress(43, 0.7f);
+
+		int samples = 48 * 60; // 60 ms
+		float[] expected = runLegacyPerSample(legacyInst, samples);
+		float[] actual = runBlockGenerate(blockInst, samples);
+		assertAudioMatches("SubtractiveChain", expected, actual, DELTA);
+
+		// Verify release tail also matches
+		legacyInst.noteRelease(36);
+		blockInst.noteRelease(36);
+		float[] expectedRel = runLegacyPerSample(legacyInst, samples);
+		float[] actualRel = runBlockGenerate(blockInst, samples);
+		assertAudioMatches("SubtractiveChainRelease", expectedRel, actualRel, DELTA);
+	}
+
+	@Test
+	public void testFMOperatorsCompressorFunctionGlideSampleHoldCrusherSpectralMatch() throws Exception {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		kb.voices = 3;
+		Glide glide = new Glide();
+		glide.glideUp = 0.2;
+		glide.glideDown = 0.2;
+		Operator opMod = new Operator();
+		opMod.octave = 1;
+		opMod.attack = 0.01;
+		opMod.decay = 0.2;
+		opMod.sustain = 0.4;
+		opMod.feedback = 0.3;
+		Operator opCarrier = new Operator();
+		opCarrier.attack = 0.01;
+		opCarrier.decay = 0.3;
+		opCarrier.sustain = 0.7;
+		Function fn = new Function();
+		fn.expressionString = "tanh(x * 1.5 + a * y)";
+		fn.a = 0.25;
+		LFO clockLfo = new LFO();
+		clockLfo.waveForm = LFO.WaveForm.SQUARE_WAVE;
+		clockLfo.frequency = 15.0;
+		SampleHold sh = new SampleHold();
+		Crusher crusher = new Crusher();
+		crusher.level = 0.3;
+		crusher.rate = 0.2;
+		SpectralFilter sf = new SpectralFilter();
+		sf.spectralMap2[0][2] = true;
+		sf.spectralMap2[0][7] = true;
+		sf.spectralMap2[0][14] = true;
+		Compressor comp = new Compressor();
+		comp.amount = 2.0;
+		comp.delay = 0.5;
+		comp.gain = 1.2;
+		Amp distAmp = new Amp();
+		distAmp.distortion = true;
+		distAmp.volume = 0.7;
+		distAmp.overdrive = 2.0;
+		distAmp.tone = 0.3;
+		Output output = new Output();
+
+		glide.input1 = kb.output1;
+		glide.mod1 = kb.output2;
+		opMod.mod1 = kb.output2;
+		opMod.mod2 = glide.output1;
+		opCarrier.input1 = opMod.output1;
+		opCarrier.mod1 = kb.output2;
+		opCarrier.mod2 = glide.output1;
+		sh.input1 = opCarrier.output1;
+		sh.mod1 = clockLfo.output1;
+		fn.input1 = opCarrier.output1;
+		fn.input2 = sh.output1;
+		sf.input1 = fn.output1;
+		sf.input2 = kb.output1;
+		crusher.input1 = sf.output1;
+		comp.input1 = crusher.output1;
+		distAmp.input1 = fn.output1;
+		output.input1 = comp.output1;
+		output.input2 = distAmp.output1;
+
+		inst.modules.addAll(Arrays.asList(kb, glide, opMod, opCarrier, clockLfo, sh, fn, sf, crusher, comp, distAmp, output));
+
+		Instrument legacyInst = cloneInstrument(inst);
+		Instrument blockInst = cloneInstrument(inst);
+
+		legacyInst.initialize(SAMPLE_RATE);
+		blockInst.initialize(SAMPLE_RATE);
+		assertEquals(48, blockInst.getBlockSize());
+
+		// Note: Crusher legacy had single-voice return bug; press 1 voice to verify exact match across all modules
+		legacyInst.notePress(40, 0.85f);
+		blockInst.notePress(40, 0.85f);
+
+		int samples = 48 * 40;
+		float[] expected = runLegacyPerSample(legacyInst, samples);
+		float[] actual = runBlockGenerate(blockInst, samples);
+		assertAudioMatches("ComplexChain", expected, actual, DELTA);
+	}
+
+	@Test
+	public void testFeedbackCycleFallsBackToBlockSizeOne() throws Exception {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		Oscillator osc1 = new Oscillator();
+		osc1.waveForm = Oscillator.WaveForm.SINE_WAVE;
+		Oscillator osc2 = new Oscillator();
+		osc2.waveForm = Oscillator.WaveForm.SINE_WAVE;
+		Output output = new Output();
+
+		osc1.input1 = kb.output1;
+		osc2.input1 = kb.output1;
+		// Cross-FM feedback cycle between osc1 and osc2
+		osc1.mod1 = osc2.output1;
+		osc2.mod1 = osc1.output1;
+		output.input1 = osc1.output1;
+		output.input2 = osc2.output1;
+
+		inst.modules.addAll(Arrays.asList(kb, osc1, osc2, output));
+
+		Instrument legacyInst = cloneInstrument(inst);
+		Instrument blockInst = cloneInstrument(inst);
+
+		legacyInst.initialize(SAMPLE_RATE);
+		blockInst.initialize(SAMPLE_RATE);
+		assertEquals("Cyclic synthesis graph must fall back to blockSize=1", 1, blockInst.getBlockSize());
+
+		legacyInst.notePress(48, 1.0f);
+		blockInst.notePress(48, 1.0f);
+
+		int samples = 48 * 20;
+		float[] expected = runLegacyPerSample(legacyInst, samples);
+		float[] actual = runBlockGenerate(blockInst, samples);
+		assertAudioMatches("CyclicFeedback", expected, actual, DELTA);
+	}
+
+	@Test
+	public void testVoiceSilencePropagationSkipsInactiveVoices() {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		kb.voices = 8;
+		Envelope env = new Envelope();
+		env.attack = 0.0;
+		env.sustain = 1.0;
+		env.release = 0.01;
+		Oscillator osc = new Oscillator();
+		osc.waveForm = Oscillator.WaveForm.SAWTOOTH_WAVE;
+		Amp amp = new Amp();
+		amp.tone = 0.0;
+		Filter filter = new Filter();
+		filter.cutoff = 0.6;
+		filter.resonance = 1.5;
+		SpectralFilter sf = new SpectralFilter();
+		sf.spectralMap2[0][5] = true;
+		Pan pan = new Pan();
+		Output output = new Output();
+
+		env.input1 = kb.output2;
+		osc.input1 = kb.output1;
+		amp.input1 = osc.output1;
+		amp.mod1 = env.output1;
+		filter.input1 = amp.output1;
+		sf.input1 = filter.output1;
+		pan.input1 = sf.output1;
+		output.input1 = pan.output1;
+		output.input2 = pan.output2;
+
+		inst.modules.addAll(Arrays.asList(kb, env, osc, amp, filter, sf, pan, output));
+		inst.initialize(SAMPLE_RATE);
+
+		// Press only voice 0
+		inst.notePress(36, 1.0f);
+		float[] sample = new float[2];
+		for (int i = 0; i < 48 * 10; i++) {
+			inst.generate(sample);
+		}
+
+		// Voice 0 should be active, voices 1..7 should be marked silent downstream of Amp
+		assertFalse(amp.output1.voiceSilent[0]);
+		assertFalse(filter.output1.voiceSilent[0]);
+		assertFalse(sf.output1.voiceSilent[0]);
+		assertFalse(pan.output1.voiceSilent[0]);
+		for (int v = 1; v < 8; v++) {
+			assertTrue("Amp voice " + v + " should be silent", amp.output1.voiceSilent[v]);
+			assertTrue("Filter voice " + v + " should be silent", filter.output1.voiceSilent[v]);
+			assertTrue("SpectralFilter voice " + v + " should be silent", sf.output1.voiceSilent[v]);
+			assertTrue("Pan voice " + v + " should be silent", pan.output1.voiceSilent[v]);
+		}
+	}
+
+	@Test
+	public void testPCMBlockMatchesPerSample() {
+		PCM pcmLegacy = new PCM();
+		PCM pcmBlock = new PCM();
+		pcmLegacy.initialize(2, SAMPLE_RATE);
+		pcmBlock.initialize(2, SAMPLE_RATE);
+
+		short[] wave = new short[1024];
+		for (int i = 0; i < wave.length; i++) {
+			wave[i] = (short) (Math.sin(2.0 * Math.PI * i / 64.0) * 20000.0);
+		}
+		PCM.Sample sampleL = new PCM.Sample(0, wave, SAMPLE_RATE, 1, 0, wave.length - 1, 0.0);
+		PCM.Sample sampleR = new PCM.Sample(0, wave, SAMPLE_RATE, 1, 0, wave.length - 1, 0.0);
+		for (int i = 0; i < 128; i++) {
+			pcmLegacy.notes[i] = new PCM.Note();
+			pcmLegacy.notes[i].sampleL = sampleL;
+			pcmLegacy.notes[i].sampleR = sampleR;
+			pcmBlock.notes[i] = new PCM.Note();
+			pcmBlock.notes[i].sampleL = sampleL;
+			pcmBlock.notes[i].sampleR = sampleR;
+		}
+
+		Module.Link pitch = new Module.Link(pcmLegacy, 1);
+		pitch.initializeBuffers(2, 48);
+		pitch.value[0] = 0.36f;
+		pitch.syncBlockFromValue(2, 48);
+
+		Module.Link gate = new Module.Link(pcmLegacy, 2);
+		gate.initializeBuffers(2, 48);
+		gate.value[0] = 1.0f;
+		gate.syncBlockFromValue(2, 48);
+
+		pcmLegacy.input1 = pitch;
+		pcmLegacy.mod1 = gate;
+		pcmBlock.input1 = pitch;
+		pcmBlock.mod1 = gate;
+
+		pcmLegacy.doEnvelope(0);
+		pcmLegacy.doEnvelope(1);
+		pcmBlock.doEnvelope(0);
+		pcmBlock.doEnvelope(1);
+
+		float[] expectedL = new float[48];
+		float[] expectedR = new float[48];
+		for (int s = 0; s < 48; s++) {
+			pcmLegacy.doSynthesis(0, 1);
+			expectedL[s] = pcmLegacy.output1.value[0];
+			expectedR[s] = pcmLegacy.output2.value[0];
+		}
+
+		pcmBlock.doSynthesisBlock(0, 1, 48);
+		assertAudioMatches("PCM L", expectedL, pcmBlock.output1.block[0], DELTA);
+		assertAudioMatches("PCM R", expectedR, pcmBlock.output2.block[0], DELTA);
+		assertTrue(pcmBlock.output1.voiceSilent[1]);
+	}
+
+	@Test
+	public void testMixerAllFunctionsAndModulationMatchPerSample() {
+		for (Mixer.MixFunction fn : Mixer.MixFunction.values()) {
+			for (boolean modulated : new boolean[] { false, true }) {
+				Mixer legacy = new Mixer();
+				Mixer block = new Mixer();
+				legacy.mixFunction = fn;
+				block.mixFunction = fn;
+				legacy.level1 = 0.7;
+				legacy.level2 = 0.5;
+				legacy.level3 = 0.3;
+				legacy.bias = 0.1;
+				legacy.modulation = 0.4;
+				block.level1 = 0.7;
+				block.level2 = 0.5;
+				block.level3 = 0.3;
+				block.bias = 0.1;
+				block.modulation = 0.4;
+
+				legacy.initialize(2, SAMPLE_RATE);
+				block.initialize(2, SAMPLE_RATE);
+
+				Module.Link in1 = new Module.Link(legacy, 1);
+				Module.Link in2 = new Module.Link(legacy, 2);
+				Module.Link mod = new Module.Link(legacy, 3);
+				in1.initializeBuffers(2, 48);
+				in2.initializeBuffers(2, 48);
+				mod.initializeBuffers(2, 48);
+				for (int v = 0; v < 2; v++) {
+					in1.voiceSilent[v] = false;
+					in2.voiceSilent[v] = false;
+					mod.voiceSilent[v] = false;
+					for (int s = 0; s < 48; s++) {
+						in1.block[v][s] = (float) Math.sin((s + v * 7) * 0.2);
+						in2.block[v][s] = (float) Math.cos((s + v * 3) * 0.15);
+						mod.block[v][s] = (float) Math.sin(s * 0.1) * 0.5f;
+					}
+				}
+
+				legacy.input1 = in1;
+				legacy.input2 = in2;
+				block.input1 = in1;
+				block.input2 = in2;
+				if (modulated) {
+					legacy.mod1 = mod;
+					block.mod1 = mod;
+				}
+				legacy.doEnvelope(0);
+				block.doEnvelope(0);
+
+				float[][] expected = new float[2][48];
+				for (int s = 0; s < 48; s++) {
+					for (int v = 0; v < 2; v++) {
+						in1.value[v] = in1.block[v][s];
+						in2.value[v] = in2.block[v][s];
+						mod.value[v] = mod.block[v][s];
+					}
+					legacy.doSynthesis(0, 1);
+					expected[0][s] = legacy.output1.value[0];
+					expected[1][s] = legacy.output1.value[1];
+				}
+
+				block.doSynthesisBlock(0, 1, 48);
+				assertAudioMatches("Mixer " + fn + " mod=" + modulated + " v0", expected[0], block.output1.block[0], DELTA);
+				assertAudioMatches("Mixer " + fn + " mod=" + modulated + " v1", expected[1], block.output1.block[1], DELTA);
+			}
+		}
+	}
+
+	@Test
+	public void testReverbAndMultiOscBlockSynthesizeCleanly() throws Exception {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		kb.voices = 4;
+		Envelope env = new Envelope();
+		env.attack = 0.01;
+		env.sustain = 0.8;
+		MultiOsc mosc = new MultiOsc();
+		mosc.waveForm = Oscillator.WaveForm.PULSE_WAVE;
+		mosc.chorusWidth = 1.5;
+		Amp amp = new Amp();
+		Reverb reverb = new Reverb();
+		reverb.amount = 0.4;
+		reverb.depth = 0.5;
+		Output output = new Output();
+
+		env.input1 = kb.output2;
+		mosc.input1 = kb.output1;
+		amp.input1 = mosc.output1;
+		amp.mod1 = env.output1;
+		reverb.input1 = amp.output1;
+		output.input1 = reverb.output1;
+		output.input2 = reverb.output2;
+		inst.modules.addAll(Arrays.asList(kb, env, mosc, amp, reverb, output));
+
+		inst.initialize(SAMPLE_RATE);
+		assertEquals(48, inst.getBlockSize());
+		inst.notePress(36, 0.9f);
+		float[] audio = runBlockGenerate(inst, 48 * 40);
+		float peak = 0.0f;
+		for (float sample : audio) {
+			assertFalse(Float.isNaN(sample));
+			assertFalse(Float.isInfinite(sample));
+			peak = Math.max(peak, Math.abs(sample));
+		}
+		assertTrue("Expected audible output from MultiOsc + Reverb, peak=" + peak, peak > 0.01f);
+	}
+
+	@Test
+	public void testBuiltInInstrumentsSynthesizeCleanlyInBlockMode() throws Exception {
+		File instrumentsDir = new File("src/main/assets/Instruments");
+		if (!instrumentsDir.exists()) {
+			instrumentsDir = new File("app/src/main/assets/Instruments");
+		}
+		assertTrue(instrumentsDir.isDirectory());
+
+		File[] files = instrumentsDir.listFiles((dir, name) -> name.endsWith(".modsynth"));
+		assertNotNull(files);
+		Arrays.sort(files);
+
+		for (File file : files) {
+			Instrument inst;
+			try (ObjectInputStream in = new ObjectInputStream(new FileInputStream(file))) {
+				inst = (Instrument) in.readObject();
+			}
+			// Skip PCM instruments in JVM unit tests since PCM.loadSample() requires Android ContentResolver
+			boolean hasPCM = false;
+			boolean hasRandomInit = false;
+			for (Module m : inst.modules) {
+				if (m instanceof PCM) {
+					hasPCM = true;
+				}
+				if (m instanceof Reverb || m instanceof MultiOsc || (m instanceof Oscillator && ((Oscillator) m).noise > 0)
+						|| (m instanceof LFO && ((LFO) m).random > 0)) {
+					hasRandomInit = true;
+				}
+			}
+			if (hasPCM) {
+				continue;
+			}
+
+			Instrument blockInst = cloneInstrument(inst);
+			blockInst.initialize(SAMPLE_RATE);
+			assertTrue(file.getName() + " should use blockSize >= 1", blockInst.getBlockSize() >= 1);
+
+			blockInst.notePress(36, 0.9f);
+			blockInst.notePress(43, 0.8f);
+			float[] blockAudio = runBlockGenerate(blockInst, 48 * 30);
+			for (float sample : blockAudio) {
+				assertFalse(file.getName() + " produced NaN", Float.isNaN(sample));
+				assertFalse(file.getName() + " produced Inf", Float.isInfinite(sample));
+			}
+
+			if (!hasRandomInit) {
+				// Deterministic built-in instruments must match legacy per-sample output
+				Instrument legacyInst = cloneInstrument(inst);
+				legacyInst.initialize(SAMPLE_RATE);
+				legacyInst.notePress(36, 0.9f);
+				legacyInst.notePress(43, 0.8f);
+				float[] legacyAudio = runLegacyPerSample(legacyInst, 48 * 30);
+				assertAudioMatches(file.getName(), legacyAudio, blockAudio, 1e-3f);
+			}
+		}
+	}
+
+	@Test
+	public void testLinkSyncBlockFromValueDoesNotOverwriteValue() {
+		Keyboard kb = new Keyboard();
+		kb.initialize(2, SAMPLE_RATE);
+		Module.Link link = kb.output2;
+
+		link.value[0] = 0.75f;
+		link.syncBlockFromValue(2, 48);
+		assertFalse(link.voiceSilent[0]);
+
+		// Simulate a race where value[0] transitions to 0.0f and then to a non-zero gate
+		link.value[0] = 0.0f;
+		link.syncBlockFromValue(2, 48);
+		assertTrue(link.voiceSilent[0]);
+		assertEquals(0.0f, link.block[0][0], 0.0f);
+
+		// Writing a non-zero value and syncing must fill the block and preserve value[0]
+		link.value[0] = 0.9f;
+		link.syncBlockFromValue(2, 48);
+		assertFalse(link.voiceSilent[0]);
+		assertEquals(0.9f, link.value[0], 0.0f);
+		assertEquals(0.9f, link.block[0][47], 0.0f);
+	}
+
+	@Test
+	public void testLinkClearVoiceBlockResetsFilledValueCache() {
+		Keyboard kb = new Keyboard();
+		kb.initialize(2, SAMPLE_RATE);
+		Module.Link link = kb.output1;
+
+		link.value[0] = 0.5f;
+		link.syncBlockFromValue(2, 48);
+		assertFalse(link.voiceSilent[0]);
+		assertEquals(0.5f, link.block[0][0], 0.0f);
+
+		link.clearVoiceBlock(0, 48);
+		assertTrue(link.voiceSilent[0]);
+		assertEquals(0.0f, link.block[0][0], 0.0f);
+
+		// Setting value back to the same 0.5f must refill block[0] instead of hitting stale filledValue cache
+		link.value[0] = 0.5f;
+		link.syncBlockFromValue(2, 48);
+		assertFalse(link.voiceSilent[0]);
+		for (int s = 0; s < 48; s++) {
+			assertEquals(0.5f, link.block[0][s], 0.0f);
+		}
+	}
+
+	@Test
+	public void testSetEditingBeforeInitializeAndSampleRateChangeReinitializes() {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		Oscillator osc = new Oscillator();
+		osc.waveForm = Oscillator.WaveForm.SINE_WAVE;
+		Output output = new Output();
+
+		osc.input1 = kb.output1;
+		output.input1 = osc.output1;
+		output.input2 = osc.output1;
+		inst.modules.addAll(Arrays.asList(kb, osc, output));
+
+		// Exiting edit mode before initialize(sampleRate) must not prematurely initialize at 0 Hz
+		inst.setEditing(true);
+		inst.setEditing(false);
+		assertFalse(inst.initialized);
+
+		inst.initialize(24000);
+		assertTrue(inst.initialized);
+		assertEquals(24, inst.getBlockSize());
+		assertEquals(24, output.blockLeft.length);
+
+		// Changing sample rate on an already-initialized instrument must resize buffers and blockSize
+		inst.initialize(48000);
+		assertEquals(48, inst.getBlockSize());
+		assertEquals(48, output.blockLeft.length);
+		assertEquals(48, osc.output1.block[0].length);
+
+		inst.notePress(36, 1.0f);
+		float[] audio = runBlockGenerate(inst, 48 * 5);
+		float peak = 0.0f;
+		for (float s : audio) {
+			assertFalse(Float.isNaN(s));
+			assertFalse(Float.isInfinite(s));
+			peak = Math.max(peak, Math.abs(s));
+		}
+		assertTrue("Expected audible output after sample-rate reinitialization", peak > 0.1f);
+	}
+
+	@Test
+	public void testLegacyModLinksMigratedBeforeModuleOrdering() {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		Oscillator osc = new Oscillator();
+		osc.waveForm = Oscillator.WaveForm.SAWTOOTH_WAVE;
+		LFO resetLfo = new LFO();
+		resetLfo.frequency = 5.0;
+		Output output = new Output();
+
+		// Legacy layout: modLinks == false with resetLfo connected on input4 (migrates to mod2)
+		osc.modLinks = false;
+		osc.input1 = kb.output1;
+		osc.input4 = resetLfo.output1;
+		output.input1 = osc.output1;
+		output.input2 = osc.output1;
+
+		// Deliberately place producer (resetLfo) AFTER consumer (osc)
+		inst.modules.addAll(Arrays.asList(output, osc, resetLfo, kb));
+		inst.initialize(SAMPLE_RATE);
+
+		assertTrue(osc.modLinks);
+		assertEquals(resetLfo.output1, osc.mod2);
+		assertEquals("Migrated legacy DAG must not be misclassified as feedback", 48, inst.getBlockSize());
+		assertTrue("resetLfo must be ordered before osc",
+				inst.modules.indexOf(resetLfo) < inst.modules.indexOf(osc));
+	}
+
+	@Test
+	public void testLFOTriggeredPulsedFadeInAndStartVoiceGreaterThanZero() {
+		// Deterministic triggered + pulsed + positive + fadeIn parity check
+		for (boolean positive : new boolean[] { false, true }) {
+			for (boolean pulse : new boolean[] { false, true }) {
+				LFO legacy = new LFO();
+				LFO block = new LFO();
+				legacy.waveForm = LFO.WaveForm.SAWTOOTH_WAVE;
+				block.waveForm = LFO.WaveForm.SAWTOOTH_WAVE;
+				legacy.frequency = 12.0;
+				block.frequency = 12.0;
+				legacy.positive = positive;
+				block.positive = positive;
+				legacy.pulse = pulse;
+				block.pulse = pulse;
+				legacy.fadeIn = 0.5;
+				block.fadeIn = 0.5;
+
+				legacy.initialize(3, SAMPLE_RATE);
+				block.initialize(3, SAMPLE_RATE);
+
+				Module.Link trig = new Module.Link(legacy, 1);
+				trig.initializeBuffers(3, 48);
+				for (int s = 0; s < 48; s++) {
+					trig.block[1][s] = (s == 10) ? 1.0f : 0.0f;
+					trig.block[2][s] = (s == 25) ? 1.0f : 0.0f;
+				}
+				trig.voiceSilent[1] = false;
+				trig.voiceSilent[2] = false;
+
+				legacy.input1 = trig;
+				block.input1 = trig;
+
+				for (int b = 0; b < 4; b++) {
+					for (int v = 0; v < 3; v++) {
+						legacy.doEnvelope(v);
+						block.doEnvelope(v);
+					}
+					float[][] expected = new float[3][48];
+					for (int s = 0; s < 48; s++) {
+						for (int v = 1; v <= 2; v++) {
+							trig.value[v] = (b == 0) ? trig.block[v][s] : 0.0f;
+						}
+						legacy.doSynthesis(1, 2);
+						expected[1][s] = legacy.output1.value[1];
+						expected[2][s] = legacy.output1.value[2];
+					}
+					if (b > 0) {
+						trig.clearVoiceBlock(1, 48);
+						trig.clearVoiceBlock(2, 48);
+					}
+					block.doSynthesisBlock(1, 2, 48);
+					assertAudioMatches("LFO pos=" + positive + " pulse=" + pulse + " b=" + b + " v1",
+							expected[1], block.output1.block[1], DELTA);
+					assertAudioMatches("LFO pos=" + positive + " pulse=" + pulse + " b=" + b + " v2",
+							expected[2], block.output1.block[2], DELTA);
+					assertEquals(expected[1][47], block.output1.value[1], DELTA);
+					assertEquals(expected[2][47], block.output1.value[2], DELTA);
+				}
+			}
+		}
+
+		// Triggered + fadeIn + random with startVoice > 0 and empty range must not read voice 0 or fail
+		LFO randomLfo = new LFO();
+		randomLfo.waveForm = LFO.WaveForm.SINE_WAVE;
+		randomLfo.frequency = 10.0;
+		randomLfo.fadeIn = 0.4;
+		randomLfo.random = 0.5;
+		randomLfo.initialize(3, SAMPLE_RATE);
+
+		Module.Link trig = new Module.Link(randomLfo, 1);
+		trig.initializeBuffers(3, 48);
+		trig.block[1][0] = 1.0f;
+		trig.voiceSilent[1] = false;
+		randomLfo.input1 = trig;
+		for (int v = 0; v < 3; v++) {
+			randomLfo.doEnvelope(v);
+		}
+		// Empty voice range is a no-op
+		randomLfo.doSynthesisBlock(2, 1, 48);
+		assertTrue(randomLfo.output1.voiceSilent[1]);
+		// startVoice = 1 with voice 0 untouched
+		randomLfo.doSynthesisBlock(1, 2, 48);
+		assertTrue(randomLfo.output1.voiceSilent[0]);
+		assertFalse(randomLfo.output1.voiceSilent[1]);
+		assertEquals(randomLfo.output1.block[1][47], randomLfo.output1.value[1], 0.0f);
+	}
+
+	@Test
+	public void testDirectMultiBlockStatePersistenceForSampleHoldCrusherFunctionAndOscillator() {
+		// 1. SampleHold: latch in block 0, hold across block 1 and block 2 with no new trigger
+		SampleHold shLegacy = new SampleHold();
+		SampleHold shBlock = new SampleHold();
+		shLegacy.initialize(2, SAMPLE_RATE);
+		shBlock.initialize(2, SAMPLE_RATE);
+
+		Module.Link shIn = new Module.Link(shLegacy, 1);
+		Module.Link shGate = new Module.Link(shLegacy, 2);
+		shIn.initializeBuffers(2, 48);
+		shGate.initializeBuffers(2, 48);
+		shLegacy.input1 = shIn;
+		shLegacy.mod1 = shGate;
+		shBlock.input1 = shIn;
+		shBlock.mod1 = shGate;
+
+		for (int b = 0; b < 3; b++) {
+			shIn.voiceSilent[0] = false;
+			shGate.voiceSilent[0] = false;
+			for (int s = 0; s < 48; s++) {
+				shIn.block[0][s] = (b == 0) ? 0.625f : -0.9f;
+				shGate.block[0][s] = (b == 0 && s >= 10) ? 1.0f : (b == 1 ? 1.0f : 0.0f);
+			}
+			float[] expected = new float[48];
+			for (int s = 0; s < 48; s++) {
+				shIn.value[0] = shIn.block[0][s];
+				shGate.value[0] = shGate.block[0][s];
+				shLegacy.doSynthesis(0, 0);
+				expected[s] = shLegacy.output1.value[0];
+			}
+			shBlock.doSynthesisBlock(0, 0, 48);
+			assertAudioMatches("SampleHold block " + b, expected, shBlock.output1.block[0], DELTA);
+			assertEquals(expected[47], shBlock.output1.value[0], DELTA);
+		}
+
+		// 2. Crusher: high rate (decimation > 1 block) must retain held sample across consecutive direct blocks
+		Crusher crLegacy = new Crusher();
+		Crusher crBlock = new Crusher();
+		crLegacy.rate = 0.99;
+		crBlock.rate = 0.99;
+		crLegacy.level = 0.2;
+		crBlock.level = 0.2;
+		crLegacy.initialize(1, SAMPLE_RATE);
+		crBlock.initialize(1, SAMPLE_RATE);
+		crLegacy.doEnvelope(0);
+		crBlock.doEnvelope(0);
+
+		Module.Link crIn = new Module.Link(crLegacy, 1);
+		crIn.initializeBuffers(1, 48);
+		crLegacy.input1 = crIn;
+		crBlock.input1 = crIn;
+
+		for (int b = 0; b < 5; b++) {
+			crIn.voiceSilent[0] = false;
+			for (int s = 0; s < 48; s++) {
+				crIn.block[0][s] = (float) Math.sin((b * 48 + s) * 0.07);
+			}
+			float[] expected = new float[48];
+			for (int s = 0; s < 48; s++) {
+				crIn.value[0] = crIn.block[0][s];
+				crLegacy.doSynthesis(0, 0);
+				expected[s] = crLegacy.output1.value[0];
+			}
+			crBlock.doSynthesisBlock(0, 0, 48);
+			assertAudioMatches("Crusher direct block " + b, expected, crBlock.output1.block[0], DELTA);
+			assertEquals(expected[47], crBlock.output1.value[0], DELTA);
+		}
+
+		// 3. Function: must retain last finite output across blocks when expression evaluates to NaN/Inf
+		Function fnLegacy = new Function();
+		Function fnBlock = new Function();
+		fnLegacy.expressionString = "1 / x";
+		fnBlock.expressionString = "1 / x";
+		fnLegacy.initialize(1, SAMPLE_RATE);
+		fnBlock.initialize(1, SAMPLE_RATE);
+		fnLegacy.doEnvelope(0);
+		fnBlock.doEnvelope(0);
+
+		Module.Link fnIn = new Module.Link(fnLegacy, 1);
+		fnIn.initializeBuffers(1, 48);
+		fnLegacy.input1 = fnIn;
+		fnBlock.input1 = fnIn;
+
+		for (int b = 0; b < 2; b++) {
+			fnIn.voiceSilent[0] = false;
+			for (int s = 0; s < 48; s++) {
+				fnIn.block[0][s] = (b == 0) ? 2.0f : 0.0f; // block 1 yields Infinity -> must hold 0.5f from block 0
+			}
+			float[] expected = new float[48];
+			for (int s = 0; s < 48; s++) {
+				fnIn.value[0] = fnIn.block[0][s];
+				fnLegacy.doSynthesis(0, 0);
+				expected[s] = fnLegacy.output1.value[0];
+			}
+			fnBlock.doSynthesisBlock(0, 0, 48);
+			assertAudioMatches("Function direct block " + b, expected, fnBlock.output1.block[0], DELTA);
+			assertEquals(0.5f, fnBlock.output1.value[0], DELTA);
+		}
+
+		// 4. Oscillator with noise > 0: persists output1.value[voice] across direct blocks
+		Oscillator osc = new Oscillator();
+		osc.waveForm = Oscillator.WaveForm.SINE_WAVE;
+		osc.noise = 0.25;
+		osc.initialize(1, SAMPLE_RATE);
+		osc.doEnvelope(0);
+		osc.doSynthesisBlock(0, 0, 48);
+		assertEquals(osc.output1.block[0][47], osc.output1.value[0], 0.0f);
+	}
+
+	@Test
+	public void testMixerLiveFunctionSwitchWithoutPriorEnvelope() {
+		Mixer mixer = new Mixer();
+		mixer.mixFunction = Mixer.MixFunction.ADD;
+		mixer.level1 = 0.8;
+		mixer.level2 = 0.5;
+		mixer.initialize(1, SAMPLE_RATE);
+
+		Module.Link in1 = new Module.Link(mixer, 1);
+		Module.Link in2 = new Module.Link(mixer, 2);
+		in1.initializeBuffers(1, 48);
+		in2.initializeBuffers(1, 48);
+		in1.voiceSilent[0] = false;
+		in2.voiceSilent[0] = false;
+		for (int s = 0; s < 48; s++) {
+			in1.block[0][s] = 0.5f;
+			in2.block[0][s] = 0.4f;
+		}
+		mixer.input1 = in1;
+		mixer.input2 = in2;
+		// input3 intentionally left null
+
+		// Cache ADD gains via doEnvelope(0) (sets flevel3 = 0.0f)
+		mixer.doEnvelope(0);
+
+		// Switch live to MULTIPLY before next doEnvelope(0)
+		mixer.mixFunction = Mixer.MixFunction.MULTIPLY;
+		mixer.doSynthesisBlock(0, 0, 48);
+		float expectedMul = (0.8f * 0.5f) * (0.5f * 0.4f) * 1.0f;
+		for (int s = 0; s < 48; s++) {
+			assertEquals("Live MULTIPLY switch must not zero output via stale flevel3",
+					expectedMul, mixer.output1.block[0][s], DELTA);
+		}
+
+		// Switch live to MIN before next doEnvelope(0)
+		mixer.mixFunction = Mixer.MixFunction.MIN;
+		mixer.doSynthesisBlock(0, 0, 48);
+		float expectedMin = Math.min(0.8f * 0.5f, 0.5f * 0.4f);
+		for (int s = 0; s < 48; s++) {
+			assertEquals("Live MIN switch must not clamp positive signal to 0 via stale flevel3",
+					expectedMin, mixer.output1.block[0][s], DELTA);
+		}
+	}
+
+	@Test
+	public void testPCMStereoAsymmetricEndOfSampleMatchesPerSample() {
+		// Test both L shorter than R and R shorter than L on non-looped stereo samples
+		for (boolean leftShorter : new boolean[] { true, false }) {
+			PCM pcmLegacy = new PCM();
+			PCM pcmBlock = new PCM();
+			pcmLegacy.initialize(1, SAMPLE_RATE);
+			pcmBlock.initialize(1, SAMPLE_RATE);
+
+			short[] shortWave = new short[24];
+			short[] longWave = new short[120];
+			for (int i = 0; i < shortWave.length; i++) {
+				shortWave[i] = (short) (Math.sin(2.0 * Math.PI * i / 12.0) * 18000.0);
+			}
+			for (int i = 0; i < longWave.length; i++) {
+				longWave[i] = (short) (Math.cos(2.0 * Math.PI * i / 16.0) * 18000.0);
+			}
+			short[] waveL = leftShorter ? shortWave : longWave;
+			short[] waveR = leftShorter ? longWave : shortWave;
+
+			PCM.Sample sampleL = new PCM.Sample(0, waveL, SAMPLE_RATE, 0, 0, waveL.length - 1, 0.0);
+			PCM.Sample sampleR = new PCM.Sample(0, waveR, SAMPLE_RATE, 0, 0, waveR.length - 1, 0.0);
+			for (int i = 0; i < 128; i++) {
+				pcmLegacy.notes[i] = new PCM.Note();
+				pcmLegacy.notes[i].sampleL = sampleL;
+				pcmLegacy.notes[i].sampleR = sampleR;
+				pcmBlock.notes[i] = new PCM.Note();
+				pcmBlock.notes[i].sampleL = sampleL;
+				pcmBlock.notes[i].sampleR = sampleR;
+			}
+
+			Module.Link pitch = new Module.Link(pcmLegacy, 1);
+			pitch.initializeBuffers(1, 48);
+			pitch.value[0] = 0.36f;
+			pitch.syncBlockFromValue(1, 48);
+
+			Module.Link gate = new Module.Link(pcmLegacy, 2);
+			gate.initializeBuffers(1, 48);
+			gate.value[0] = 1.0f;
+			gate.syncBlockFromValue(1, 48);
+
+			pcmLegacy.input1 = pitch;
+			pcmLegacy.mod1 = gate;
+			pcmBlock.input1 = pitch;
+			pcmBlock.mod1 = gate;
+
+			// Run two envelope steps so attack volume ramps above 0 before playback ends
+			pcmLegacy.doEnvelope(0);
+			pcmBlock.doEnvelope(0);
+			pcmLegacy.doEnvelope(0);
+			pcmBlock.doEnvelope(0);
+
+			float[] expectedL = new float[48];
+			float[] expectedR = new float[48];
+			for (int s = 0; s < 48; s++) {
+				pcmLegacy.doSynthesis(0, 0);
+				expectedL[s] = pcmLegacy.output1.value[0];
+				expectedR[s] = pcmLegacy.output2.value[0];
+			}
+
+			pcmBlock.doSynthesisBlock(0, 0, 48);
+			assertAudioMatches("PCM asymmetric leftShorter=" + leftShorter + " L", expectedL, pcmBlock.output1.block[0], DELTA);
+			assertAudioMatches("PCM asymmetric leftShorter=" + leftShorter + " R", expectedR, pcmBlock.output2.block[0], DELTA);
+		}
+	}
+
+	@Test
+	public void testCrusherMultiVoiceBlockSynthesis() {
+		for (boolean modRate : new boolean[] { false, true }) {
+			Crusher crusher = new Crusher();
+			crusher.level = 0.3;
+			crusher.rate = 0.6;
+			crusher.modulation = 0.25;
+			crusher.modulateRate = modRate;
+			crusher.initialize(3, SAMPLE_RATE);
+			for (int v = 0; v < 3; v++) {
+				crusher.doEnvelope(v);
+			}
+
+			Module.Link in = new Module.Link(crusher, 1);
+			Module.Link mod = new Module.Link(crusher, 2);
+			in.initializeBuffers(3, 48);
+			mod.initializeBuffers(3, 48);
+			for (int v = 0; v < 3; v++) {
+				in.voiceSilent[v] = false;
+				mod.voiceSilent[v] = false;
+				for (int s = 0; s < 48; s++) {
+					in.block[v][s] = (float) Math.sin((s + 1) * 0.1 * (v + 1));
+					mod.block[v][s] = (float) Math.cos(s * 0.08 + v) * 0.4f;
+				}
+			}
+			crusher.input1 = in;
+			crusher.mod1 = mod;
+
+			// Compare each voice independently against a single-voice legacy Crusher (avoiding legacy multi-voice bug)
+			Crusher[] singleLegacy = new Crusher[3];
+			float[][] expected = new float[3][48];
+			for (int v = 0; v < 3; v++) {
+				singleLegacy[v] = new Crusher();
+				singleLegacy[v].level = crusher.level;
+				singleLegacy[v].rate = crusher.rate;
+				singleLegacy[v].modulation = crusher.modulation;
+				singleLegacy[v].modulateRate = modRate;
+				singleLegacy[v].initialize(1, SAMPLE_RATE);
+				singleLegacy[v].doEnvelope(0);
+				Module.Link sIn = new Module.Link(singleLegacy[v], 1);
+				Module.Link sMod = new Module.Link(singleLegacy[v], 2);
+				sIn.initializeBuffers(1, 48);
+				sMod.initializeBuffers(1, 48);
+				singleLegacy[v].input1 = sIn;
+				singleLegacy[v].mod1 = sMod;
+				for (int s = 0; s < 48; s++) {
+					sIn.value[0] = in.block[v][s];
+					sMod.value[0] = mod.block[v][s];
+					singleLegacy[v].doSynthesis(0, 0);
+					expected[v][s] = singleLegacy[v].output1.value[0];
+				}
+			}
+
+			crusher.doSynthesisBlock(0, 2, 48);
+			for (int v = 0; v < 3; v++) {
+				assertAudioMatches("Crusher multi-voice modRate=" + modRate + " v=" + v,
+						expected[v], crusher.output1.block[v], DELTA);
+			}
+		}
+	}
+
+	@Test
+	public void testVoiceSilencePropagationThroughSampleHoldCrusherAndDelay() throws Exception {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		kb.voices = 4;
+		Envelope env = new Envelope();
+		env.attack = 0.0;
+		env.sustain = 1.0;
+		env.release = 0.01;
+		Oscillator osc = new Oscillator();
+		osc.waveForm = Oscillator.WaveForm.SAWTOOTH_WAVE;
+		LFO clockLfo = new LFO();
+		clockLfo.waveForm = LFO.WaveForm.SQUARE_WAVE;
+		clockLfo.frequency = 20.0;
+		Amp amp = new Amp();
+		amp.tone = 0.0;
+		SampleHold sh = new SampleHold();
+		Crusher crusher = new Crusher();
+		crusher.level = 0.2;
+		crusher.rate = 0.3;
+		Delay delay = new Delay();
+		delay.delayTime = 0.02;
+		delay.delayLevel = 0.4;
+		delay.feedback = 0.2;
+		Output output = new Output();
+
+		env.input1 = kb.output2;
+		osc.input1 = kb.output1;
+		amp.input1 = osc.output1;
+		amp.mod1 = env.output1;
+		sh.input1 = amp.output1;
+		sh.mod1 = clockLfo.output1;
+		crusher.input1 = sh.output1;
+		delay.input1 = crusher.output1;
+		output.input1 = delay.output1;
+		output.input2 = delay.output1;
+
+		inst.modules.addAll(Arrays.asList(kb, env, osc, clockLfo, amp, sh, crusher, delay, output));
+
+		Instrument legacyInst = cloneInstrument(inst);
+		Instrument blockInst = cloneInstrument(inst);
+		legacyInst.initialize(SAMPLE_RATE);
+		blockInst.initialize(SAMPLE_RATE);
+
+		// Press only voice 0 so voices 1..3 remain inactive
+		legacyInst.notePress(36, 1.0f);
+		blockInst.notePress(36, 1.0f);
+
+		// Locate modules inside blockInst
+		SampleHold bSh = null;
+		Crusher bCrusher = null;
+		Delay bDelay = null;
+		for (Module m : blockInst.modules) {
+			if (m instanceof SampleHold) bSh = (SampleHold) m;
+			if (m instanceof Crusher) bCrusher = (Crusher) m;
+			if (m instanceof Delay) bDelay = (Delay) m;
+		}
+		assertNotNull(bSh);
+		assertNotNull(bCrusher);
+		assertNotNull(bDelay);
+
+		float[] blockAudio = runBlockGenerate(blockInst, 48 * 30);
+		float[] legacyAudio = runLegacyPerSample(legacyInst, 48 * 30);
+		// Voice 0 output matches legacy per-sample synthesis
+		assertAudioMatches("SilenceChainActiveVoice", legacyAudio, blockAudio, DELTA);
+
+		// Voice 0 is active while voices 1..3 stay silent through SampleHold, Crusher, and Delay
+		assertFalse(bSh.output1.voiceSilent[0]);
+		assertFalse(bCrusher.output1.voiceSilent[0]);
+		assertFalse(bDelay.output1.voiceSilent[0]);
+		for (int v = 1; v < 4; v++) {
+			assertTrue("SampleHold voice " + v + " should remain silent", bSh.output1.voiceSilent[v]);
+			assertTrue("Crusher voice " + v + " should remain silent", bCrusher.output1.voiceSilent[v]);
+			assertTrue("Delay voice " + v + " should remain silent", bDelay.output1.voiceSilent[v]);
+		}
+	}
+}

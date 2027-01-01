@@ -42,8 +42,13 @@ public class Instrument extends AbstractInstrument {
 	public transient boolean scopeShowing;
 	transient Module[] synthesisModules;
 	transient Module[] envelopeModules;
+	transient Link[] envelopeOnlyLinks;
+	transient Link[] synthesisOutputLinks;
+	transient Link[] meterLinks;
 	transient int synthesisModuleCount;
 	transient int moduleCount;
+	transient int blockSize = 1;
+	transient int blockIndex = 1;
 	transient volatile int voiceCount = 1;
 	transient Output outputModule;
 
@@ -79,8 +84,11 @@ public class Instrument extends AbstractInstrument {
 		if (module.input1 != null && module.input1.module != module) {
 			module.predecessorCount += 1 + countPredecessors(module.input1.module);
 		}
-		if (module.mod1 != null && module.mod1.module != module) {
-			module.predecessorCount += 1 + countPredecessors(module.mod1.module);
+		if (module.input2 != null && module.input2.module != module) {
+			module.predecessorCount += 1 + countPredecessors(module.input2.module);
+		}
+		if (module.input3 != null && module.input3.module != module) {
+			module.predecessorCount += 1 + countPredecessors(module.input3.module);
 		}
 		if (module.mod1 != null && module.mod1.module != module) {
 			module.predecessorCount += 1 + countPredecessors(module.mod1.module);
@@ -89,6 +97,33 @@ public class Instrument extends AbstractInstrument {
 			module.predecessorCount += 1 + countPredecessors(module.mod2.module);
 		}
 		return module.predecessorCount;
+	}
+
+	private static boolean hasSynthesisFeedback(Module[] synthModules, int count) {
+		for (int i = 0; i < count; i++) {
+			Module consumer = synthModules[i];
+			if (isBackEdge(consumer.input1, synthModules, i, count)
+					|| isBackEdge(consumer.input2, synthModules, i, count)
+					|| isBackEdge(consumer.input3, synthModules, i, count)
+					|| isBackEdge(consumer.mod1, synthModules, i, count)
+					|| isBackEdge(consumer.mod2, synthModules, i, count)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isBackEdge(Link link, Module[] synthModules, int consumerIndex, int count) {
+		if (link == null || link.module == null) {
+			return false;
+		}
+		Module producer = link.module;
+		for (int j = consumerIndex; j < count; j++) {
+			if (synthModules[j] == producer) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public synchronized boolean isDirty() {
@@ -175,7 +210,9 @@ public class Instrument extends AbstractInstrument {
 		if (!editing) {
 			// reinitialize after editing
 			initialized = false;
-			initialize(sampleRate);
+			if (sampleRate > 0) {
+				initialize(sampleRate);
+			}
 		}
 	}
 	
@@ -195,39 +232,90 @@ public class Instrument extends AbstractInstrument {
 	}
 
 	private transient int sampleRate;
+	private transient int initializedSampleRate;
 	private transient int SAMPLERATE_DIV_ENVELOPERATE;
 
 	public synchronized void initialize(int sampleRate) {
+		if (sampleRate <= 0) {
+			return;
+		}
+		if (initialized && initializedSampleRate != sampleRate) {
+			initialized = false;
+		}
 		this.sampleRate = sampleRate;
-		SAMPLERATE_DIV_ENVELOPERATE = sampleRate / ENVELOPE_RATE;
+		SAMPLERATE_DIV_ENVELOPERATE = Math.max(1, sampleRate / ENVELOPE_RATE);
 		Log.d("Instrument", ">>initialize");
 		if (!initialized) {
-			orderModules();
+			initializedSampleRate = sampleRate;
 			for (int m = 0; m < modules.size(); m++) {
 				Module module = modules.get(m);
 				module.initialize(MAX_VOICES, sampleRate); // use MAX_VOICES so modules don't have to be reinitialized if voicecount changes
 			}
+			orderModules();
 
 			this.keyboardModule = getKeyboardModule();
 			moduleCount = modules.size();
 			envelopeModules = new Module[moduleCount];
+			meterLinks = new Link[moduleCount];
 			synthesisModuleCount = 0;
+			int envOnlyLinkCount = 0;
+			int synthOutLinkCount = 0;
 			for (Module m : modules) {
 				if (m.doesSynthesis()) {
 					synthesisModuleCount += 1;
+					synthOutLinkCount += m.getOutputCount();
+				} else {
+					envOnlyLinkCount += m.getOutputCount();
 				}
 			}
 			synthesisModules = new Module[synthesisModuleCount];
+			envelopeOnlyLinks = new Link[envOnlyLinkCount];
+			synthesisOutputLinks = new Link[synthOutLinkCount];
 			int mod = 0;
 			int smod = 0;
+			int eLinkIdx = 0;
+			int sLinkIdx = 0;
 			for (Module m : modules) {
 				envelopeModules[mod] = m;
+				Link meter = m.getOutput(m.getOutputCount() - 1);
+				if (meter == null) {
+					meter = m.getInput(0);
+				}
+				meterLinks[mod] = meter;
 				mod += 1;
 				if (m.doesSynthesis()) {
 					synthesisModules[smod] = m;
 					smod += 1;
+					for (int o = 0; o < m.getOutputCount(); o++) {
+						Link out = m.getOutput(o);
+						if (out != null) {
+							synthesisOutputLinks[sLinkIdx++] = out;
+						}
+					}
+				} else {
+					for (int o = 0; o < m.getOutputCount(); o++) {
+						Link out = m.getOutput(o);
+						if (out != null) {
+							envelopeOnlyLinks[eLinkIdx++] = out;
+						}
+					}
 				}
 			}
+			if (eLinkIdx < envelopeOnlyLinks.length) {
+				Link[] trimmed = new Link[eLinkIdx];
+				System.arraycopy(envelopeOnlyLinks, 0, trimmed, 0, eLinkIdx);
+				envelopeOnlyLinks = trimmed;
+			}
+			if (sLinkIdx < synthesisOutputLinks.length) {
+				Link[] trimmed = new Link[sLinkIdx];
+				System.arraycopy(synthesisOutputLinks, 0, trimmed, 0, sLinkIdx);
+				synthesisOutputLinks = trimmed;
+			}
+			blockSize = hasSynthesisFeedback(synthesisModules, synthesisModuleCount)
+					? 1
+					: SAMPLERATE_DIV_ENVELOPERATE;
+			blockIndex = blockSize;
+			t = 0;
 			voiceCount = getVoices();
 			outputModule = getOutputModule();
 
@@ -415,34 +503,60 @@ public class Instrument extends AbstractInstrument {
 	
 	private transient int t;
 	private transient int u;
-	
-	@Override
-	public void generate(float[] output) {
+
+	public int getBlockSize() {
+		return blockSize;
+	}
+
+	private void generateBlock(int frames) {
 		int voices = this.voiceCount;
-		t++;
-		outputModule.fleft = 0.0f;
-		outputModule.fright = 0.0f;
-		for (int m = 0; m < synthesisModuleCount; m++) {
-			Module module = synthesisModules[m];
-			module.doSynthesis(0, voices - 1);
+		int eLinkCount = envelopeOnlyLinks.length;
+		for (int i = 0; i < eLinkCount; i++) {
+			envelopeOnlyLinks[i].syncBlockFromValue(voices, frames);
 		}
-		output[0] = outputModule.fleft;
-		output[1] = outputModule.fright;
+		for (int m = 0; m < synthesisModuleCount; m++) {
+			synthesisModules[m].doSynthesisBlock(0, voices - 1, frames);
+		}
+		int sLinkCount = synthesisOutputLinks.length;
+		for (int i = 0; i < sLinkCount; i++) {
+			synthesisOutputLinks[i].syncValueFromBlock(voices, frames);
+		}
+		t += frames;
 		if (t >= SAMPLERATE_DIV_ENVELOPERATE) {
 			t = 0;
 			for (int m = 0; m < moduleCount; m++) {
 				Module module = envelopeModules[m];
-				Link link = module.getOutput(module.getOutputCount() - 1);
-				if (link == null) {
-					link = module.getInput(0);
-				}
+				Link link = meterLinks[m];
 				for (int voice = 0; voice < voices; voice++) {
 					module.doEnvelope(voice);
-					module.max = Math.max(module.max, link.value[voice]);
-					module.min = Math.min(module.min, link.value[voice]);
+					if (link != null && link.value != null) {
+						float val = link.value[voice];
+						if (val > module.max) {
+							module.max = val;
+						}
+						if (val < module.min) {
+							module.min = val;
+						}
+					}
 				}
 			}
 		}
+	}
+
+	@Override
+	public void generate(float[] output) {
+		if (outputModule == null) {
+			output[0] = 0.0f;
+			output[1] = 0.0f;
+			return;
+		}
+		if (blockIndex >= blockSize) {
+			generateBlock(blockSize);
+			blockIndex = 0;
+		}
+		output[0] = outputModule.blockLeft[blockIndex];
+		output[1] = outputModule.blockRight[blockIndex];
+		blockIndex++;
 	}
 
 }

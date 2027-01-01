@@ -122,6 +122,122 @@ public class MultiOsc extends Oscillator {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link m1 = mod1;
+		Link out1 = output1;
+		boolean isPulse = (waveForm == WaveForm.PULSE_WAVE);
+		double dMod = modulation;
+		int baseDuty = (int) (duty * WAVE_SIZE / 2.0);
+		float[][] waveTables = newWaveTable;
+
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			int p1 = fp_phase1[voice];
+			int p2 = fp_phase2[voice];
+			int p3 = fp_phase3[voice];
+			int p4 = fp_phase4[voice];
+			int p5 = fp_phase5[voice];
+			int f1 = fp_freq1[voice];
+			int f2 = fp_freq2[voice];
+			int f3 = fp_freq3[voice];
+			int f4 = fp_freq4[voice];
+			int f5 = fp_freq5[voice];
+			float[] table = waveTables[waveOctave[voice]];
+			float[] out = out1.block[voice];
+
+			if (isPulse) {
+				if (m1 != null) {
+					float[] mod = m1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						p1 += f1;
+						p2 += f2;
+						p3 += f3;
+						p4 += f4;
+						p5 += f5;
+						int i1 = p1 >> 16;
+						int i2 = p2 >> 16;
+						int i3 = p3 >> 16;
+						int i4 = p4 >> 16;
+						int i5 = p5 >> 16;
+						int dduty = baseDuty + (int) (dMod * mod[s] * WAVE_SIZE / 4);
+						float val = table[i1 & WAVE_MASK]
+								+ table[i2 & WAVE_MASK]
+								+ table[i3 & WAVE_MASK]
+								+ table[i4 & WAVE_MASK]
+								+ table[i5 & WAVE_MASK]
+								- (table[(i1 + dduty) & WAVE_MASK]
+								+ table[(i2 + dduty) & WAVE_MASK]
+								+ table[(i3 + dduty) & WAVE_MASK]
+								+ table[(i4 + dduty) & WAVE_MASK]
+								+ table[(i5 + dduty) & WAVE_MASK]);
+						out[s] = val * 0.2f;
+					}
+				} else {
+					for (int s = 0; s < blockSize; s++) {
+						p1 += f1;
+						p2 += f2;
+						p3 += f3;
+						p4 += f4;
+						p5 += f5;
+						int i1 = p1 >> 16;
+						int i2 = p2 >> 16;
+						int i3 = p3 >> 16;
+						int i4 = p4 >> 16;
+						int i5 = p5 >> 16;
+						float val = table[i1 & WAVE_MASK]
+								+ table[i2 & WAVE_MASK]
+								+ table[i3 & WAVE_MASK]
+								+ table[i4 & WAVE_MASK]
+								+ table[i5 & WAVE_MASK]
+								- (table[(i1 + baseDuty) & WAVE_MASK]
+								+ table[(i2 + baseDuty) & WAVE_MASK]
+								+ table[(i3 + baseDuty) & WAVE_MASK]
+								+ table[(i4 + baseDuty) & WAVE_MASK]
+								+ table[(i5 + baseDuty) & WAVE_MASK]);
+						out[s] = val * 0.2f;
+					}
+				}
+			} else if (m1 != null) {
+				float[] mod = m1.block[voice];
+				for (int s = 0; s < blockSize; s++) {
+					p1 += f1;
+					p2 += f2;
+					p3 += f3;
+					p4 += f4;
+					p5 += f5;
+					int offset = (int) (dMod * mod[s] * 32767.0);
+					float val = table[((p1 >> 16) + offset) & WAVE_MASK]
+							+ table[((p2 >> 16) + offset) & WAVE_MASK]
+							+ table[((p3 >> 16) + offset) & WAVE_MASK]
+							+ table[((p4 >> 16) + offset) & WAVE_MASK]
+							+ table[((p5 >> 16) + offset) & WAVE_MASK];
+					out[s] = val * 0.2f;
+				}
+			} else {
+				for (int s = 0; s < blockSize; s++) {
+					p1 += f1;
+					p2 += f2;
+					p3 += f3;
+					p4 += f4;
+					p5 += f5;
+					float val = table[(p1 >> 16) & WAVE_MASK]
+							+ table[(p2 >> 16) & WAVE_MASK]
+							+ table[(p3 >> 16) & WAVE_MASK]
+							+ table[(p4 >> 16) & WAVE_MASK]
+							+ table[(p5 >> 16) & WAVE_MASK];
+					out[s] = val * 0.2f;
+				}
+			}
+
+			fp_phase1[voice] = p1;
+			fp_phase2[voice] = p2;
+			fp_phase3[voice] = p3;
+			fp_phase4[voice] = p4;
+			fp_phase5[voice] = p5;
+			out1.voiceSilent[voice] = false;
+		}
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (chorusWidthCC.cc == cc) {
 			double v = chorusWidthCC.range(value);

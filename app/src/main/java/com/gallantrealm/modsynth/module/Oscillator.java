@@ -393,6 +393,178 @@ public class Oscillator extends Module {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link m1 = mod1;
+		Link m2 = mod2;
+		Link out1 = output1;
+		float[][] tables = newWaveTable;
+		boolean isPulse = (waveForm == WaveForm.PULSE_WAVE);
+		boolean hasNoise = (noise > 0.0);
+		float fNoise = (float) noise;
+		double smMod = smoothModulation;
+
+		if (isPulse) {
+			int baseDuty = (int) (duty * WAVE_SIZE / 2.0);
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				int phase = fp_phase1[voice];
+				int freq = fp_freq1[voice];
+				int w = waveOctave[voice];
+				float weight = waveOctaveWeight[voice];
+				float invWeight = 1.0f - weight;
+				float[] t1 = tables[w];
+				float[] t2 = (weight != 0.0f) ? tables[w + 1] : null;
+				float[] mod = (m1 != null) ? m1.block[voice] : null;
+				float[] reset = (m2 != null) ? m2.block[voice] : null;
+				float[] out = out1.block[voice];
+				float lt = lastTrigger[voice];
+				float rand = randomizer[voice];
+
+				for (int s = 0; s < blockSize; s++) {
+					if (reset != null) {
+						float trig = reset[s];
+						if (trig > 0.0f && lt <= 0.0f) {
+							phase = 0;
+						}
+						lt = trig;
+					}
+					phase += (int) ((1.0 + rand) * freq);
+					int dduty = baseDuty;
+					if (mod != null) {
+						dduty -= (int) (smMod * mod[s] * WAVE_SIZE / 4);
+					}
+					int idx = phase >> 16;
+					float newValue = t1[idx & WAVE_MASK] - t1[(idx + dduty) & WAVE_MASK];
+					float outVal;
+					if (t2 == null) {
+						outVal = newValue;
+					} else {
+						float newValue2 = t2[idx & WAVE_MASK] - t2[(idx + dduty) & WAVE_MASK];
+						outVal = invWeight * newValue + weight * newValue2;
+					}
+					out[s] = outVal;
+					if (hasNoise && newValue >= 0.0f && outVal < 0.0f) {
+						rand = fNoise * (FastMath.random() - 0.5f);
+					}
+				}
+				fp_phase1[voice] = phase;
+				lastTrigger[voice] = lt;
+				randomizer[voice] = rand;
+				out1.voiceSilent[voice] = false;
+			}
+			return;
+		}
+
+		if (hasNoise) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				int phase = fp_phase1[voice];
+				int freq = fp_freq1[voice];
+				float[] t1 = tables[waveOctave[voice]];
+				float[] mod = (m1 != null) ? m1.block[voice] : null;
+				float[] reset = (m2 != null) ? m2.block[voice] : null;
+				float[] out = out1.block[voice];
+				float lt = lastTrigger[voice];
+				float rand = randomizer[voice];
+				float prevOut = out1.value[voice];
+
+				for (int s = 0; s < blockSize; s++) {
+					if (reset != null) {
+						float trig = reset[s];
+						if (trig > 0.0f && lt <= 0.0f) {
+							phase = 0;
+						}
+						lt = trig;
+					}
+					phase += (int) ((1.0 + rand) * freq);
+					int idx = phase >> 16;
+					if (mod != null) {
+						idx += (int) (smMod * mod[s] * 32767.0);
+					}
+					float newValue = t1[idx & WAVE_MASK];
+					if (newValue >= 0.0f && prevOut < 0.0f) {
+						rand = fNoise * (FastMath.random() - 0.5f);
+					}
+					prevOut = newValue;
+					out[s] = newValue;
+				}
+				fp_phase1[voice] = phase;
+				lastTrigger[voice] = lt;
+				randomizer[voice] = rand;
+				out1.value[voice] = prevOut;
+				out1.voiceSilent[voice] = false;
+			}
+			return;
+		}
+
+		// Standard noise == 0, non-pulse oscillator (most common hot path)
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			int phase = fp_phase1[voice];
+			int freq = fp_freq1[voice];
+			int w = waveOctave[voice];
+			float weight = waveOctaveWeight[voice];
+			float invWeight = 1.0f - weight;
+			float[] t1 = tables[w];
+			float[] t2 = (weight != 0.0f) ? tables[w + 1] : null;
+			float[] mod = (m1 != null) ? m1.block[voice] : null;
+			float[] reset = (m2 != null) ? m2.block[voice] : null;
+			float[] out = out1.block[voice];
+
+			if (reset == null) {
+				if (mod == null) {
+					if (t2 == null) {
+						for (int s = 0; s < blockSize; s++) {
+							phase += freq;
+							out[s] = t1[(phase >> 16) & WAVE_MASK];
+						}
+					} else {
+						for (int s = 0; s < blockSize; s++) {
+							phase += freq;
+							int idx = (phase >> 16) & WAVE_MASK;
+							out[s] = invWeight * t1[idx] + weight * t2[idx];
+						}
+					}
+				} else {
+					if (t2 == null) {
+						for (int s = 0; s < blockSize; s++) {
+							phase += freq;
+							int idx = ((phase >> 16) + (int) (smMod * mod[s] * 32767.0)) & WAVE_MASK;
+							out[s] = t1[idx];
+						}
+					} else {
+						for (int s = 0; s < blockSize; s++) {
+							phase += freq;
+							int idx = ((phase >> 16) + (int) (smMod * mod[s] * 32767.0)) & WAVE_MASK;
+							out[s] = invWeight * t1[idx] + weight * t2[idx];
+						}
+					}
+				}
+			} else {
+				float lt = lastTrigger[voice];
+				for (int s = 0; s < blockSize; s++) {
+					float trig = reset[s];
+					if (trig > 0.0f && lt <= 0.0f) {
+						phase = 0;
+					}
+					lt = trig;
+					phase += freq;
+					int idx = phase >> 16;
+					if (mod != null) {
+						idx += (int) (smMod * mod[s] * 32767.0);
+					}
+					idx &= WAVE_MASK;
+					if (t2 == null) {
+						out[s] = t1[idx];
+					} else {
+						out[s] = invWeight * t1[idx] + weight * t2[idx];
+					}
+				}
+				lastTrigger[voice] = lt;
+			}
+			fp_phase1[voice] = phase;
+			out1.voiceSilent[voice] = false;
+		}
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (octaveCC.cc == cc) {
 			octave = (int) (octaveCC.range(value) * 10.0) - 5;

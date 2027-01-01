@@ -84,6 +84,39 @@ public class Pan extends Module {
 		}
 	}
 
+	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link in1 = input1;
+		Link out1 = output1;
+		Link out2 = output2;
+		if (in1 == null) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				out1.clearVoiceBlock(voice, blockSize);
+				out2.clearVoiceBlock(voice, blockSize);
+			}
+			return;
+		}
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			if (in1.voiceSilent[voice]) {
+				out1.clearVoiceBlock(voice, blockSize);
+				out2.clearVoiceBlock(voice, blockSize);
+				continue;
+			}
+			float bal = modulatedBalance[voice];
+			float invBal = 1.0f - bal;
+			float[] in = in1.block[voice];
+			float[] o1 = out1.block[voice];
+			float[] o2 = out2.block[voice];
+			for (int s = 0; s < blockSize; s++) {
+				float v = in[s];
+				o1[s] = v * invBal;
+				o2[s] = v * bal;
+			}
+			out1.voiceSilent[voice] = false;
+			out2.voiceSilent[voice] = false;
+		}
+	}
+
 	public void updateCC(int cc, double value) {
 		if (balanceCC.cc == cc) {
 			balance = balanceCC.range(value);

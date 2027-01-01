@@ -77,6 +77,51 @@ public class Compressor extends Module {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link in1 = input1;
+		Link out1 = output1;
+		for (int voice = Math.max(1, startVoice); voice <= endVoice; voice++) {
+			out1.clearVoiceBlock(voice, blockSize);
+		}
+		float[] out0 = out1.block[0];
+		for (int s = 0; s < blockSize; s++) {
+			out0[s] = 0.0f;
+		}
+		boolean anyInput = false;
+		if (in1 != null) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				if (!in1.voiceSilent[voice]) {
+					anyInput = true;
+					float[] in = in1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						out0[s] += in[s];
+					}
+				}
+			}
+		}
+		float max = fmax;
+		float del = fdelay;
+		float amt = famount;
+		float g = fgain;
+		if (!anyInput) {
+			for (int s = 0; s < blockSize; s++) {
+				max *= del;
+			}
+			fmax = max;
+			out1.clearVoiceBlock(0, blockSize);
+			return;
+		}
+		for (int s = 0; s < blockSize; s++) {
+			float value = out0[s];
+			float m = Math.abs(value);
+			max = Math.max(m, max * del);
+			out0[s] = (value / (1.0f + amt * max)) * g;
+		}
+		fmax = max;
+		out1.voiceSilent[0] = false;
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (amountCC.cc == cc) {
 			amount = amountCC.range(value) * 10;

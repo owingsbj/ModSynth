@@ -755,6 +755,98 @@ public class Function extends Module {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Node expr = expression;
+		Link m1 = mod1;
+		Link m2 = mod2;
+		Link in1 = input1;
+		Link in2 = input2;
+		Link in3 = input3;
+		Link out1 = output1;
+		double dt = timeIncrement;
+		double startT = t;
+		double endT = startT;
+
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			float[] m1Buf = (m1 != null) ? m1.block[voice] : null;
+			float[] m2Buf = (m2 != null) ? m2.block[voice] : null;
+			float[] in1Buf = (in1 != null) ? in1.block[voice] : null;
+			float[] in2Buf = (in2 != null) ? in2.block[voice] : null;
+			float[] in3Buf = (in3 != null) ? in3.block[voice] : null;
+			float[] out = out1.block[voice];
+
+			double lm = lastm[voice];
+			double lu = lastu[voice];
+			double ln = lastn[voice];
+			double lv = lastv[voice];
+			float prevOut = out1.value[voice];
+
+			m = 0.0;
+			n = 0.0;
+			x = 0.0;
+			y = 0.0;
+			z = 0.0;
+			t = startT;
+
+			for (int s = 0; s < blockSize; s++) {
+				if (m1Buf != null) {
+					double mv = m1Buf[s];
+					m = mv;
+					u = lu;
+					if (lm <= 0.0 && mv > 0.0) {
+						lu = 0.0;
+					} else {
+						lu += dt;
+					}
+					lm = mv;
+				}
+				if (m2Buf != null) {
+					double nv = m2Buf[s];
+					n = nv;
+					v = lv;
+					if (ln <= 0.0 && nv > 0.0) {
+						lv = 0.0;
+					} else {
+						lv += dt;
+					}
+					ln = nv;
+				}
+				if (in1Buf != null) {
+					x = in1Buf[s];
+				}
+				if (in2Buf != null) {
+					y = in2Buf[s];
+				}
+				if (in3Buf != null) {
+					z = in3Buf[s];
+				}
+				if (expr != null) {
+					try {
+						float value = (float) expr.evaluate();
+						if (!Float.isNaN(value) && !Float.isInfinite(value)) {
+							prevOut = value;
+						}
+					} catch (ArithmeticException e) {
+						// protect from arithmetic exceptions that can happen
+					}
+				} else {
+					prevOut = 0.0f;
+				}
+				out[s] = prevOut;
+				t += dt;
+			}
+			endT = t;
+			lastm[voice] = lm;
+			lastu[voice] = lu;
+			lastn[voice] = ln;
+			lastv[voice] = lv;
+			out1.value[voice] = prevOut;
+			out1.voiceSilent[voice] = false;
+		}
+		t = (startVoice <= endVoice) ? endT : (startT + dt * blockSize);
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (aCC.cc == cc) {
 			a = aCC.range(value);

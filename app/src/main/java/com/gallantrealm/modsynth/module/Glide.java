@@ -105,6 +105,75 @@ public class Glide extends Module {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link in1 = input1;
+		Link m1 = mod1;
+		Link out1 = output1;
+		float up = fglideUpGraded;
+		float down = fglideDownGraded;
+
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			float ll = lastLevel[voice];
+			if ((in1 == null || in1.voiceSilent[voice]) && ll == 0.0f) {
+				if (m1 != null) {
+					lastGate[voice] = m1.voiceSilent[voice] ? 0.0f : m1.block[voice][blockSize - 1];
+				}
+				out1.clearVoiceBlock(voice, blockSize);
+				continue;
+			}
+			float[] in = (in1 != null) ? in1.block[voice] : null;
+			float[] out = out1.block[voice];
+			if (m1 == null) {
+				for (int s = 0; s < blockSize; s++) {
+					float level = (in != null) ? in[s] : 0.0f;
+					if (ll < level) {
+						ll += up;
+						if (ll > level) {
+							ll = level;
+						}
+					} else if (ll > level) {
+						ll -= down;
+						if (ll < level) {
+							ll = level;
+						}
+					} else {
+						ll = level;
+					}
+					out[s] = ll;
+				}
+			} else {
+				float[] mod = m1.block[voice];
+				float lg = lastGate[voice];
+				for (int s = 0; s < blockSize; s++) {
+					float level = (in != null) ? in[s] : 0.0f;
+					if (ll < level) {
+						ll += up;
+						if (ll > level) {
+							ll = level;
+						}
+					} else if (ll > level) {
+						ll -= down;
+						if (ll < level) {
+							ll = level;
+						}
+					} else {
+						ll = level;
+					}
+					float gate = mod[s];
+					if (gate > 0.0f && lg <= 0.0f) {
+						ll = level;
+					}
+					lg = gate;
+					out[s] = ll;
+				}
+				lastGate[voice] = lg;
+			}
+			lastLevel[voice] = ll;
+			out1.voiceSilent[voice] = false;
+		}
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (glideUpCC.cc == cc) {
 			double v = glideUpCC.range(value);

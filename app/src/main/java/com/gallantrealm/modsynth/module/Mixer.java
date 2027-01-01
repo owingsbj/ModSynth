@@ -1,5 +1,6 @@
 package com.gallantrealm.modsynth.module;
 
+import java.util.Arrays;
 import com.gallantrealm.android.Translator;
 
 public class Mixer extends Module {
@@ -114,10 +115,19 @@ public class Mixer extends Module {
 		in1 = zeros;
 		in2 = zeros;
 		in3 = zeros;
+		int blockSize = getBlockSize(sampleRate);
+		zeroBlock = new float[blockSize];
+		oneBlock = new float[blockSize];
+		Arrays.fill(oneBlock, 1.0f);
+		smallBlock = new float[blockSize];
+		Arrays.fill(smallBlock, -1000.0f);
+		bigBlock = new float[blockSize];
+		Arrays.fill(bigBlock, 1000.0f);
 	}
 
 	private transient float flevel1, flevel2, flevel3, fbias;
 	private transient float[] in1, in2, in3;
+	private transient float[] zeroBlock, oneBlock, smallBlock, bigBlock;
 
 	@Override
 	public void doEnvelope(int voice) {
@@ -222,6 +232,165 @@ public class Mixer extends Module {
 					float v = ((value1 < value2) ? value1 : value2);
 					output1.value[voice] = (v < value3) ? v : value3;
 				}
+			}
+		}
+	}
+
+	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link inLink1 = input1;
+		Link inLink2 = input2;
+		Link inLink3 = input3;
+		Link m1 = mod1;
+		Link out1 = output1;
+		MixFunction fn = mixFunction;
+		boolean hasIn1 = (inLink1 != null && inLink1.block != null);
+		boolean hasIn2 = (inLink2 != null && inLink2.block != null);
+		boolean hasIn3 = (inLink3 != null && inLink3.block != null);
+
+		float[] defaultBlock;
+		float unconnectedLevel;
+		if (fn == MixFunction.MULTIPLY) {
+			defaultBlock = oneBlock;
+			unconnectedLevel = 1.0f;
+		} else if (fn == MixFunction.MAX) {
+			defaultBlock = smallBlock;
+			unconnectedLevel = 1.0f;
+		} else if (fn == MixFunction.MIN) {
+			defaultBlock = bigBlock;
+			unconnectedLevel = 1.0f;
+		} else {
+			defaultBlock = zeroBlock;
+			unconnectedLevel = 0.0f;
+		}
+
+		float fl1 = hasIn1 ? (float) level1 : unconnectedLevel;
+		float fl2 = hasIn2 ? (float) level2 : unconnectedLevel;
+		float fl3 = hasIn3 ? (float) level3 : unconnectedLevel;
+		float fb = (float) bias;
+
+		if (m1 == null) {
+			if (fn == MixFunction.ADD) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					if (fb == 0.0f
+							&& (!hasIn1 || inLink1.voiceSilent[voice])
+							&& (!hasIn2 || inLink2.voiceSilent[voice])
+							&& (!hasIn3 || inLink3.voiceSilent[voice])) {
+						out1.clearVoiceBlock(voice, blockSize);
+						continue;
+					}
+					float[] b1 = hasIn1 ? inLink1.block[voice] : defaultBlock;
+					float[] b2 = hasIn2 ? inLink2.block[voice] : defaultBlock;
+					float[] b3 = hasIn3 ? inLink3.block[voice] : defaultBlock;
+					float[] out = out1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						out[s] = fl1 * b1[s] + fl2 * b2[s] + fl3 * b3[s] + fb;
+					}
+					out1.voiceSilent[voice] = false;
+				}
+			} else if (fn == MixFunction.SUBTRACT) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					if (fb == 0.0f
+							&& (!hasIn1 || inLink1.voiceSilent[voice])
+							&& (!hasIn2 || inLink2.voiceSilent[voice])
+							&& (!hasIn3 || inLink3.voiceSilent[voice])) {
+						out1.clearVoiceBlock(voice, blockSize);
+						continue;
+					}
+					float[] b1 = hasIn1 ? inLink1.block[voice] : defaultBlock;
+					float[] b2 = hasIn2 ? inLink2.block[voice] : defaultBlock;
+					float[] b3 = hasIn3 ? inLink3.block[voice] : defaultBlock;
+					float[] out = out1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						out[s] = fl1 * b1[s] - fl2 * b2[s] - (fl3 * b3[s] + fb);
+					}
+					out1.voiceSilent[voice] = false;
+				}
+			} else if (fn == MixFunction.MULTIPLY) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					float[] b1 = hasIn1 ? inLink1.block[voice] : defaultBlock;
+					float[] b2 = hasIn2 ? inLink2.block[voice] : defaultBlock;
+					float[] b3 = hasIn3 ? inLink3.block[voice] : defaultBlock;
+					float[] out = out1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						out[s] = (fl1 * b1[s]) * (fl2 * b2[s]) * (fl3 * b3[s] + fb);
+					}
+					out1.voiceSilent[voice] = false;
+				}
+			} else if (fn == MixFunction.MAX) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					float[] b1 = hasIn1 ? inLink1.block[voice] : defaultBlock;
+					float[] b2 = hasIn2 ? inLink2.block[voice] : defaultBlock;
+					float[] b3 = hasIn3 ? inLink3.block[voice] : defaultBlock;
+					float[] out = out1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						float v1 = fl1 * b1[s];
+						float v2 = fl2 * b2[s];
+						float v3 = fl3 * b3[s] + fb;
+						float v = (v1 > v2) ? v1 : v2;
+						out[s] = (v > v3) ? v : v3;
+					}
+					out1.voiceSilent[voice] = false;
+				}
+			} else if (fn == MixFunction.MIN) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					float[] b1 = hasIn1 ? inLink1.block[voice] : defaultBlock;
+					float[] b2 = hasIn2 ? inLink2.block[voice] : defaultBlock;
+					float[] b3 = hasIn3 ? inLink3.block[voice] : defaultBlock;
+					float[] out = out1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						float v1 = fl1 * b1[s];
+						float v2 = fl2 * b2[s];
+						float v3 = fl3 * b3[s] + fb;
+						float v = (v1 < v2) ? v1 : v2;
+						out[s] = (v < v3) ? v : v3;
+					}
+					out1.voiceSilent[voice] = false;
+				}
+			}
+		} else {
+			double dMod = modulation;
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				float[] b1 = hasIn1 ? inLink1.block[voice] : defaultBlock;
+				float[] b2 = hasIn2 ? inLink2.block[voice] : defaultBlock;
+				float[] b3 = hasIn3 ? inLink3.block[voice] : defaultBlock;
+				float[] mod = m1.block[voice];
+				float[] out = out1.block[voice];
+				if (fn == MixFunction.ADD) {
+					for (int s = 0; s < blockSize; s++) {
+						float mv = (float) (dMod * mod[s]);
+						out[s] = b1[s] * (fl1 + mv) + b2[s] * fl2 + b3[s] * (fl3 - mv) + fb;
+					}
+				} else if (fn == MixFunction.SUBTRACT) {
+					for (int s = 0; s < blockSize; s++) {
+						float mv = (float) (dMod * mod[s]);
+						out[s] = b1[s] * (fl1 + mv) - b2[s] * fl2 - (b3[s] * (fl3 - mv) + fb);
+					}
+				} else if (fn == MixFunction.MULTIPLY) {
+					for (int s = 0; s < blockSize; s++) {
+						float mv = (float) (dMod * mod[s]);
+						out[s] = (b1[s] * (fl1 + mv)) * (b2[s] * fl2) * (b3[s] * (fl3 - mv) + fb);
+					}
+				} else if (fn == MixFunction.MAX) {
+					for (int s = 0; s < blockSize; s++) {
+						float mv = (float) (dMod * mod[s]);
+						float v1 = b1[s] * (fl1 + mv);
+						float v2 = b2[s] * fl2;
+						float v3 = b3[s] * (fl3 - mv) + fb;
+						float v = (v1 > v2) ? v1 : v2;
+						out[s] = (v > v3) ? v : v3;
+					}
+				} else if (fn == MixFunction.MIN) {
+					for (int s = 0; s < blockSize; s++) {
+						float mv = (float) (dMod * mod[s]);
+						float v1 = b1[s] * (fl1 + mv);
+						float v2 = b2[s] * fl2;
+						float v3 = b3[s] * (fl3 - mv) + fb;
+						float v = (v1 < v2) ? v1 : v2;
+						out[s] = (v < v3) ? v : v3;
+					}
+				}
+				out1.voiceSilent[voice] = false;
 			}
 		}
 	}

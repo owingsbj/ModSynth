@@ -36,6 +36,7 @@ public class SpectralFilter extends Module {
 	private transient double[] lastResonance;
 	private transient float cachedRatioSpread;
 	private transient double cachedBandRatio;
+	private transient double[] blockAccum;
 
 	@Override
 	public int getInputCount() {
@@ -105,7 +106,9 @@ public class SpectralFilter extends Module {
 		}
 		smoothLevels = new double[voices][BANDS];
 		levelSteps = new double[voices][BANDS];
-		invSamplesPerEnvelope = 1.0 / Math.max(1, sampleRate / Instrument.ENVELOPE_RATE);
+		int blockSize = getBlockSize(sampleRate);
+		blockAccum = new double[blockSize];
+		invSamplesPerEnvelope = 1.0 / blockSize;
 		step = new int[voices];
 		lastStep = new int[voices];
 		subStep = new int[voices];
@@ -248,6 +251,54 @@ public class SpectralFilter extends Module {
 				}
 				output1.value[voice] = (float) value;
 			}
+		}
+	}
+
+	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link in1 = input1;
+		Link out1 = output1;
+		if (in1 == null) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				out1.clearVoiceBlock(voice, blockSize);
+			}
+			return;
+		}
+		double[] accum = blockAccum;
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			double[] levels = smoothLevels[voice];
+			double[] steps = levelSteps[voice];
+			PentaBandpassFilter[] voiceFilters = filter[voice];
+
+			if (in1.voiceSilent[voice]) {
+				boolean allSilent = true;
+				for (int b = 0; b < BAND_GROUPS; b++) {
+					if (!voiceFilters[b].isSilent()) {
+						allSilent = false;
+						break;
+					}
+				}
+				if (allSilent) {
+					for (int c = 0; c < BANDS; c++) {
+						levels[c] += steps[c] * blockSize;
+					}
+					out1.clearVoiceBlock(voice, blockSize);
+					continue;
+				}
+			}
+
+			float[] in = in1.block[voice];
+			float[] out = out1.block[voice];
+			for (int s = 0; s < blockSize; s++) {
+				accum[s] = 0.0;
+			}
+			for (int b = 0; b < BAND_GROUPS; b++) {
+				voiceFilters[b].filterBlock(in, accum, blockSize, levels, steps, 5 * b);
+			}
+			for (int s = 0; s < blockSize; s++) {
+				out[s] = (float) accum[s];
+			}
+			out1.voiceSilent[voice] = false;
 		}
 	}
 

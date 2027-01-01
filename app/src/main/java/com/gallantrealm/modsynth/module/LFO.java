@@ -228,6 +228,116 @@ public class LFO extends Module {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		if (startVoice > endVoice || blockSize <= 0) {
+			return;
+		}
+		Link in1 = input1;
+		Link out1 = output1;
+		double[] wt = waveTable;
+		int phase = fp_phase;
+		int freq = fp_freq;
+		boolean hasRandom = random > 0.0;
+		boolean hasFadeIn = fadeIn > 0.0;
+		boolean isPositive = positive;
+		float posOffset = isPositive ? 1.0f : 0.0f;
+		double posThreshold = isPositive ? 1.0 : 0.0;
+		double rand = randomizer;
+		float prevOut0 = out1.value[startVoice];
+
+		if (in1 == null) {
+			float[] out0 = out1.block[startVoice];
+			if (hasRandom) {
+				double fade0 = hasFadeIn ? fadeInLevel[startVoice] : 1.0;
+				for (int s = 0; s < blockSize; s++) {
+					phase += (int) ((1.0 + rand) * freq);
+					float val = (float) wt[(phase >> 16) & WAVE_MASK];
+					if (val >= 0.0f && prevOut0 < posThreshold) {
+						rand = random * (Math.random() - 0.5);
+					}
+					val += posOffset;
+					prevOut0 = hasFadeIn ? (val * (float) fade0) : val;
+					out0[s] = val;
+				}
+			} else {
+				for (int s = 0; s < blockSize; s++) {
+					phase += freq;
+					out0[s] = (float) wt[(phase >> 16) & WAVE_MASK] + posOffset;
+				}
+			}
+			fp_phase = phase;
+			randomizer = rand;
+			if (hasFadeIn) {
+				for (int voice = endVoice; voice >= startVoice; voice--) {
+					float fl = (float) fadeInLevel[voice];
+					float[] dst = out1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						dst[s] = out0[s] * fl;
+					}
+					out1.value[voice] = dst[blockSize - 1];
+					out1.voiceSilent[voice] = false;
+				}
+			} else {
+				float lastVal = out0[blockSize - 1];
+				out1.value[startVoice] = lastVal;
+				out1.voiceSilent[startVoice] = false;
+				for (int voice = startVoice + 1; voice <= endVoice; voice++) {
+					System.arraycopy(out0, 0, out1.block[voice], 0, blockSize);
+					out1.value[voice] = lastVal;
+					out1.voiceSilent[voice] = false;
+				}
+			}
+			return;
+		}
+
+		// Triggered / pulsed LFO (input1 != null)
+		boolean isPulse = pulse;
+		float endPulseVal = (float) (wt[WAVE_SIZE - 1] + (isPositive ? 1.0 : 0.0));
+		for (int s = 0; s < blockSize; s++) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				float trig = in1.block[voice][s];
+				if (trig > 0.0f && lastTrigger[voice] <= 0.0) {
+					phase = 0;
+					fadeInLevel[voice] = 0.0;
+				}
+				lastTrigger[voice] = trig;
+			}
+			float newValue;
+			if (isPulse && (phase >> 16) >= WAVE_SIZE) {
+				newValue = endPulseVal;
+			} else if (hasRandom) {
+				phase += (int) ((1.0 + rand) * freq);
+				newValue = (float) wt[(phase >> 16) & WAVE_MASK];
+				if (newValue >= 0.0f && prevOut0 < posThreshold) {
+					rand = random * (Math.random() - 0.5);
+				}
+				newValue += posOffset;
+			} else {
+				phase += freq;
+				newValue = (float) wt[(phase >> 16) & WAVE_MASK] + posOffset;
+			}
+			if (hasFadeIn) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					float v = newValue * (float) fadeInLevel[voice];
+					out1.block[voice][s] = v;
+				}
+				prevOut0 = out1.block[startVoice][s];
+			} else {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					out1.block[voice][s] = newValue;
+				}
+				prevOut0 = newValue;
+			}
+		}
+		fp_phase = phase;
+		randomizer = rand;
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			out1.value[voice] = out1.block[voice][blockSize - 1];
+			out1.voiceSilent[voice] = false;
+		}
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (frequencyCC.cc == cc) {
 			frequency = Math.max(0.0001, Math.pow(frequencyCC.range(value), 2.0) * 20.0);   // 0.0001hz to 20 hz

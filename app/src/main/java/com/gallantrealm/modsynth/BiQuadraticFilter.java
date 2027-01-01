@@ -182,6 +182,10 @@ public final class BiQuadraticFilter {
 		return new double[] { b0, b1, b2, a1, a2 };
 	}
 
+	public final boolean isSilent() {
+		return Math.abs(x1) < 1e-12 && Math.abs(x2) < 1e-12 && Math.abs(y1) < 1e-12 && Math.abs(y2) < 1e-12;
+	}
+
 	// perform one filtering step
 	public final double filter(double x) {
 		y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
@@ -190,5 +194,32 @@ public final class BiQuadraticFilter {
 		y2 = y1;
 		y1 = y;
 		return (y);
+	}
+
+	// perform a block of filtering steps keeping coefficients and state in locals
+	public final void filterBlock(float[] in, float[] out, int blockSize) {
+		double b0 = this.b0;
+		double b1 = this.b1;
+		double b2 = this.b2;
+		double a1 = this.a1;
+		double a2 = this.a2;
+		double x1 = this.x1;
+		double x2 = this.x2;
+		double y1 = this.y1;
+		double y2 = this.y2;
+		for (int s = 0; s < blockSize; s++) {
+			double x = in[s];
+			double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+			x2 = x1;
+			x1 = x;
+			y2 = y1;
+			y1 = y;
+			out[s] = (float) y;
+		}
+		this.x1 = x1;
+		this.x2 = x2;
+		this.y1 = y1;
+		this.y2 = y2;
+		this.y = y1;
 	}
 }

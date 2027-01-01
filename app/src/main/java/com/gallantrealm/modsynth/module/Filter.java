@@ -134,6 +134,41 @@ public class Filter extends Module {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link in1 = input1;
+		Link out1 = output1;
+		if (in1 == null) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				out1.clearVoiceBlock(voice, blockSize);
+			}
+		} else if (resonance <= 0) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				if (in1.voiceSilent[voice]) {
+					out1.clearVoiceBlock(voice, blockSize);
+				} else {
+					System.arraycopy(in1.block[voice], 0, out1.block[voice], 0, blockSize);
+					out1.voiceSilent[voice] = false;
+				}
+			}
+		} else {
+			if (filter == null) {
+				setupFilters();
+			}
+			BiQuadraticFilter[] filters = filter;
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				BiQuadraticFilter f = filters[voice];
+				if (in1.voiceSilent[voice] && f.isSilent()) {
+					f.reset();
+					out1.clearVoiceBlock(voice, blockSize);
+				} else {
+					f.filterBlock(in1.block[voice], out1.block[voice], blockSize);
+					out1.voiceSilent[voice] = false;
+				}
+			}
+		}
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (resonanceCC != null && resonanceCC.cc == cc) {
 			double v = resonanceCC.range(value) * 100.0 / 10.0;

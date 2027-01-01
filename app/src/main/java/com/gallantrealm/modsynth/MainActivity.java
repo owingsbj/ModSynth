@@ -215,7 +215,9 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					if (modGraph.shouldUpdateColorIcons()) {
 						Instrument instrument = (Instrument) synth.getInstrument();
 						if (instrument != null && instrument.modules != null) {
-							for (Module module : instrument.modules) {
+							int count = instrument.modules.size();
+							for (int i = 0; i < count; i++) {
+								Module module = instrument.modules.get(i);
 								module.lastmin = module.min;
 								module.lastmax = module.max;
 								module.min = 0.0;

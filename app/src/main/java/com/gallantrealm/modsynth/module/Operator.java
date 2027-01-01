@@ -282,6 +282,68 @@ public class Operator extends Module {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link in1 = input1;
+		Link in2 = input2;
+		Link in3 = input3;
+		Link out1 = output1;
+		float[] wt = waveTable;
+		double fb = feedback * 0.1;
+		float range = fmax - fmin;
+		float minVal = fmin;
+
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			float env = envLevel[voice];
+			float smEnv = smoothEnvLevel[voice];
+			if (minVal == 0.0f && env == 0.0f && Math.abs(smEnv) < 1e-7f) {
+				fp_phase1[voice] += fp_freq1[voice] * blockSize;
+				smoothEnvLevel[voice] = 0.0f;
+				oscOutput[voice] = 0.0f;
+				out1.clearVoiceBlock(voice, blockSize);
+				continue;
+			}
+			float[] b1 = (in1 != null && !in1.voiceSilent[voice]) ? in1.block[voice] : null;
+			float[] b2 = (in2 != null && !in2.voiceSilent[voice]) ? in2.block[voice] : null;
+			float[] b3 = (in3 != null && !in3.voiceSilent[voice]) ? in3.block[voice] : null;
+			float[] out = out1.block[voice];
+			int phase = fp_phase1[voice];
+			int freq = fp_freq1[voice];
+			float osc = oscOutput[voice];
+
+			if (b1 == null && b2 == null && b3 == null && fb == 0.0) {
+				for (int s = 0; s < blockSize; s++) {
+					phase += freq;
+					osc = wt[(phase >> 16) & WAVE_MASK];
+					smEnv = 0.9f * smEnv + 0.1f * env;
+					out[s] = osc * (smEnv * range + minVal);
+				}
+			} else {
+				for (int s = 0; s < blockSize; s++) {
+					double modulation = fb * osc;
+					if (b1 != null) {
+						modulation += b1[s];
+					}
+					if (b2 != null) {
+						modulation += b2[s];
+					}
+					if (b3 != null) {
+						modulation += b3[s];
+					}
+					phase += freq;
+					int offset = (int) (modulation * 32767.0);
+					osc = wt[((phase >> 16) + offset) & WAVE_MASK];
+					smEnv = 0.9f * smEnv + 0.1f * env;
+					out[s] = osc * (smEnv * range + minVal);
+				}
+			}
+			fp_phase1[voice] = phase;
+			oscOutput[voice] = osc;
+			smoothEnvLevel[voice] = smEnv;
+			out1.voiceSilent[voice] = false;
+		}
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (octaveCC.cc == cc) {
 			octave = (int) (octaveCC.range(value) * 10 - 5);

@@ -16,6 +16,7 @@ public class Amp extends Module {
 	private transient float tone2;
 	private transient float[] smoothAmp;
 	private transient float[] lastFilteredValue;
+	private transient float[] distSum;
 
 	@Override
 	public int getInputCount() {
@@ -52,6 +53,7 @@ public class Amp extends Module {
 		super.initialize(voices, sampleRate);
 		lastFilteredValue = new float[voices];
 		smoothAmp = new float[voices];
+		distSum = new float[getBlockSize(sampleRate)];
 		if (volumeCC == null) {
 			volumeCC = new CC();
 		}
@@ -134,6 +136,194 @@ public class Amp extends Module {
 				output1.value[0] = v;
 			}
 		}
+	}
+
+	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link in1 = input1;
+		Link m1 = mod1;
+		Link out1 = output1;
+		float fvol = fvolume;
+		float t2 = tone2;
+		float invT2 = 1.0f - t2;
+
+		if (!distortion) {
+			if (in1 == null) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					out1.clearVoiceBlock(voice, blockSize);
+				}
+				return;
+			}
+			if (m1 == null) {
+				if (t2 > 0) {
+					for (int voice = startVoice; voice <= endVoice; voice++) {
+						float lfv = lastFilteredValue[voice];
+						if (in1.voiceSilent[voice] && Math.abs(lfv) < 1e-7f) {
+							lastFilteredValue[voice] = 0.0f;
+							out1.clearVoiceBlock(voice, blockSize);
+							continue;
+						}
+						float[] in = in1.block[voice];
+						float[] out = out1.block[voice];
+						for (int s = 0; s < blockSize; s++) {
+							float value = fvol * in[s];
+							lfv = lfv * t2 + value * invT2;
+							out[s] = lfv;
+						}
+						lastFilteredValue[voice] = lfv;
+						out1.voiceSilent[voice] = false;
+					}
+				} else {
+					for (int voice = startVoice; voice <= endVoice; voice++) {
+						if (in1.voiceSilent[voice]) {
+							out1.clearVoiceBlock(voice, blockSize);
+							continue;
+						}
+						float[] in = in1.block[voice];
+						float[] out = out1.block[voice];
+						for (int s = 0; s < blockSize; s++) {
+							out[s] = fvol * in[s];
+						}
+						out1.voiceSilent[voice] = false;
+					}
+				}
+			} else {
+				if (t2 > 0) {
+					for (int voice = startVoice; voice <= endVoice; voice++) {
+						float amp = smoothAmp[voice];
+						float lfv = lastFilteredValue[voice];
+						if (m1.voiceSilent[voice] && Math.abs(amp) < 1e-7f && Math.abs(lfv) < 1e-7f) {
+							smoothAmp[voice] = 0.0f;
+							lastFilteredValue[voice] = 0.0f;
+							out1.clearVoiceBlock(voice, blockSize);
+							continue;
+						}
+						float[] in = in1.block[voice];
+						float[] mod = m1.block[voice];
+						float[] out = out1.block[voice];
+						for (int s = 0; s < blockSize; s++) {
+							amp = 0.9f * amp + 0.1f * mod[s];
+							float value = fvol * in[s] * amp;
+							lfv = lfv * t2 + value * invT2;
+							out[s] = lfv;
+						}
+						smoothAmp[voice] = amp;
+						lastFilteredValue[voice] = lfv;
+						out1.voiceSilent[voice] = false;
+					}
+				} else {
+					for (int voice = startVoice; voice <= endVoice; voice++) {
+						float amp = smoothAmp[voice];
+						if (m1.voiceSilent[voice] && Math.abs(amp) < 1e-7f) {
+							smoothAmp[voice] = 0.0f;
+							out1.clearVoiceBlock(voice, blockSize);
+							continue;
+						}
+						if (in1.voiceSilent[voice]) {
+							float[] mod = m1.block[voice];
+							for (int s = 0; s < blockSize; s++) {
+								amp = 0.9f * amp + 0.1f * mod[s];
+							}
+							smoothAmp[voice] = amp;
+							out1.clearVoiceBlock(voice, blockSize);
+							continue;
+						}
+						float[] in = in1.block[voice];
+						float[] mod = m1.block[voice];
+						float[] out = out1.block[voice];
+						for (int s = 0; s < blockSize; s++) {
+							amp = 0.9f * amp + 0.1f * mod[s];
+							out[s] = fvol * in[s] * amp;
+						}
+						smoothAmp[voice] = amp;
+						out1.voiceSilent[voice] = false;
+					}
+				}
+			}
+			return;
+		}
+
+		// Distortion path: sum all voices into voice 0, apply tone filter & soft clipping
+		float[] sum = distSum;
+		for (int s = 0; s < blockSize; s++) {
+			sum[s] = 0.0f;
+		}
+		if (in1 != null) {
+			if (m1 == null) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					if (voice > 0) {
+						out1.clearVoiceBlock(voice, blockSize);
+					}
+					if (!in1.voiceSilent[voice]) {
+						float[] in = in1.block[voice];
+						for (int s = 0; s < blockSize; s++) {
+							sum[s] += fvol * in[s];
+						}
+					}
+				}
+			} else {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					if (voice > 0) {
+						out1.clearVoiceBlock(voice, blockSize);
+					}
+					float amp = smoothAmp[voice];
+					if (m1.voiceSilent[voice] && Math.abs(amp) < 1e-7f) {
+						smoothAmp[voice] = 0.0f;
+						continue;
+					}
+					float[] in = in1.block[voice];
+					float[] mod = m1.block[voice];
+					if (in1.voiceSilent[voice]) {
+						for (int s = 0; s < blockSize; s++) {
+							amp = 0.9f * amp + 0.1f * mod[s];
+						}
+					} else {
+						for (int s = 0; s < blockSize; s++) {
+							amp = 0.9f * amp + 0.1f * mod[s];
+							sum[s] += fvol * in[s] * amp;
+						}
+					}
+					smoothAmp[voice] = amp;
+				}
+			}
+		} else {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				if (voice > 0) {
+					out1.clearVoiceBlock(voice, blockSize);
+				}
+			}
+		}
+
+		float[] out0 = out1.block[0];
+		float lfv0 = lastFilteredValue[0];
+		if (t2 > 0) {
+			for (int s = 0; s < blockSize; s++) {
+				float v = lfv0 * t2 + sum[s] * invT2;
+				lfv0 = v;
+				if (v > 0.5f) {
+					out0[s] = v / (v + 0.5f);
+				} else if (v < -0.5f) {
+					v = -v;
+					out0[s] = -(v / (v + 0.5f));
+				} else {
+					out0[s] = v;
+				}
+			}
+			lastFilteredValue[0] = lfv0;
+		} else {
+			for (int s = 0; s < blockSize; s++) {
+				float v = sum[s];
+				if (v > 0.5f) {
+					out0[s] = v / (v + 0.5f);
+				} else if (v < -0.5f) {
+					v = -v;
+					out0[s] = -(v / (v + 0.5f));
+				} else {
+					out0[s] = v;
+				}
+			}
+		}
+		out1.voiceSilent[0] = false;
 	}
 
 	@Override

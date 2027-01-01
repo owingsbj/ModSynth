@@ -593,6 +593,152 @@ public class PCM extends Module {
 		}
 	}
 
+	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		Link out1 = output1;
+		Link out2 = output2;
+		final float inv32767 = 1.0f / 32767.0f;
+		final float inv65536 = 1.0f / 65536.0f;
+
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			if (!playing[voice]) {
+				fp_phaseL[voice] += fp_freqL[voice] * blockSize;
+				fp_phaseR[voice] += fp_freqR[voice] * blockSize;
+				out1.clearVoiceBlock(voice, blockSize);
+				out2.clearVoiceBlock(voice, blockSize);
+				continue;
+			}
+			Sample sampleL = voiceSampleL[voice];
+			Sample sampleR = voiceSampleR[voice];
+			short[] arrayL = voiceArrayL[voice];
+			short[] arrayR = voiceArrayR[voice];
+			long phaseL = fp_phaseL[voice];
+			long phaseR = fp_phaseR[voice];
+			long freqL = fp_freqL[voice];
+			long freqR = fp_freqR[voice];
+			float volScale = volume[voice] * inv32767;
+			boolean isPlaying = true;
+			float[] outL = out1.block[voice];
+			float[] outR = out2.block[voice];
+
+			boolean hasL = (sampleL != null && arrayL != null);
+			boolean hasR = (sampleR != null && arrayR != null);
+
+			if (hasL && hasR) {
+				boolean loopL = (sampleL.mode == 1);
+				long endLoopL = sampleL.endLoopOffset;
+				long loopLenL = endLoopL - sampleL.startLoopOffset;
+				int maxIdxL = arrayL.length - 1;
+				boolean loopR = (sampleR.mode == 1);
+				long endLoopR = sampleR.endLoopOffset;
+				long loopLenR = endLoopR - sampleR.startLoopOffset;
+				int maxIdxR = arrayR.length - 1;
+				for (int s = 0; s < blockSize; s++) {
+					phaseL += freqL;
+					phaseR += freqR;
+					if (isPlaying) {
+						if (loopL && loopLenL > 0) {
+							while (phaseL >= endLoopL) {
+								phaseL -= loopLenL;
+							}
+						}
+						int indexL = (int) (phaseL >> 16) & 0x7FFFFFFF;
+						if (indexL < maxIdxL) {
+							float w = (phaseL & 0xFFFF) * inv65536;
+							outL[s] = ((1.0f - w) * arrayL[indexL] + w * arrayL[indexL + 1]) * volScale;
+						} else {
+							isPlaying = false;
+							outL[s] = 0.0f;
+						}
+						if (loopR && loopLenR > 0) {
+							while (phaseR >= endLoopR) {
+								phaseR -= loopLenR;
+							}
+						}
+						int indexR = (int) (phaseR >> 16) & 0x7FFFFFFF;
+						if (indexR < maxIdxR) {
+							float w = (phaseR & 0xFFFF) * inv65536;
+							outR[s] = ((1.0f - w) * arrayR[indexR] + w * arrayR[indexR + 1]) * volScale;
+						} else {
+							isPlaying = false;
+							outR[s] = 0.0f;
+						}
+					} else {
+						outL[s] = 0.0f;
+						outR[s] = 0.0f;
+					}
+				}
+				out1.voiceSilent[voice] = false;
+				out2.voiceSilent[voice] = false;
+			} else if (hasL) {
+				boolean loopL = (sampleL.mode == 1);
+				long endLoopL = sampleL.endLoopOffset;
+				long loopLenL = endLoopL - sampleL.startLoopOffset;
+				int maxIdxL = arrayL.length - 1;
+				for (int s = 0; s < blockSize; s++) {
+					phaseL += freqL;
+					if (isPlaying) {
+						if (loopL && loopLenL > 0) {
+							while (phaseL >= endLoopL) {
+								phaseL -= loopLenL;
+							}
+						}
+						int indexL = (int) (phaseL >> 16) & 0x7FFFFFFF;
+						if (indexL < maxIdxL) {
+							float w = (phaseL & 0xFFFF) * inv65536;
+							outL[s] = ((1.0f - w) * arrayL[indexL] + w * arrayL[indexL + 1]) * volScale;
+						} else {
+							isPlaying = false;
+							outL[s] = 0.0f;
+						}
+					} else {
+						outL[s] = 0.0f;
+					}
+				}
+				phaseR += freqR * blockSize;
+				out1.voiceSilent[voice] = false;
+				out2.clearVoiceBlock(voice, blockSize);
+			} else if (hasR) {
+				boolean loopR = (sampleR.mode == 1);
+				long endLoopR = sampleR.endLoopOffset;
+				long loopLenR = endLoopR - sampleR.startLoopOffset;
+				int maxIdxR = arrayR.length - 1;
+				for (int s = 0; s < blockSize; s++) {
+					phaseR += freqR;
+					if (isPlaying) {
+						if (loopR && loopLenR > 0) {
+							while (phaseR >= endLoopR) {
+								phaseR -= loopLenR;
+							}
+						}
+						int indexR = (int) (phaseR >> 16) & 0x7FFFFFFF;
+						if (indexR < maxIdxR) {
+							float w = (phaseR & 0xFFFF) * inv65536;
+							outR[s] = ((1.0f - w) * arrayR[indexR] + w * arrayR[indexR + 1]) * volScale;
+						} else {
+							isPlaying = false;
+							outR[s] = 0.0f;
+						}
+					} else {
+						outR[s] = 0.0f;
+					}
+				}
+				phaseL += freqL * blockSize;
+				out1.clearVoiceBlock(voice, blockSize);
+				out2.voiceSilent[voice] = false;
+			} else {
+				phaseL += freqL * blockSize;
+				phaseR += freqR * blockSize;
+				out1.clearVoiceBlock(voice, blockSize);
+				out2.clearVoiceBlock(voice, blockSize);
+			}
+
+			fp_phaseL[voice] = phaseL;
+			fp_phaseR[voice] = phaseR;
+			playing[voice] = isPlaying;
+		}
+	}
+
 	private String trimName(String sampleName) {
 		if (sampleName.lastIndexOf("/") >= 0) {
 			return sampleName.substring(sampleName.lastIndexOf("/") + 1);

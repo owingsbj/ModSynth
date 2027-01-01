@@ -104,6 +104,74 @@ public class Crusher extends Module {
 	}
 
 	@Override
+	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
+		if (blockSize <= 0) {
+			return;
+		}
+		Link in1 = input1;
+		Link m1 = mod1;
+		Link out1 = output1;
+		boolean modRate = (m1 != null && modulateRate);
+		boolean modLevel = (m1 != null && !modulateRate);
+		double dRate = rate;
+		double dMod = modulation;
+		float flev = flevel;
+		float fmod = fmodulation;
+		float baseRateInc = (float) (1.0 - dRate);
+
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			float rc = rateCount[voice];
+			float held = out1.value[voice];
+			if ((in1 == null || in1.voiceSilent[voice]) && held == 0.0f) {
+				if (modRate && !m1.voiceSilent[voice]) {
+					float[] mod = m1.block[voice];
+					for (int s = 0; s < blockSize; s++) {
+						rc += (1.0 - dRate - mod[s] * dMod);
+						if (rc >= 1.0f) {
+							rc -= 1.0f;
+						}
+					}
+				} else {
+					for (int s = 0; s < blockSize; s++) {
+						rc += baseRateInc;
+						if (rc >= 1.0f) {
+							rc -= 1.0f;
+						}
+					}
+				}
+				rateCount[voice] = rc;
+				out1.clearVoiceBlock(voice, blockSize);
+				continue;
+			}
+			float[] in = (in1 != null) ? in1.block[voice] : null;
+			float[] mod = (m1 != null) ? m1.block[voice] : null;
+			float[] out = out1.block[voice];
+			for (int s = 0; s < blockSize; s++) {
+				if (modRate) {
+					rc += (1.0 - dRate - mod[s] * dMod);
+				} else {
+					rc += baseRateInc;
+				}
+				if (rc >= 1.0f) {
+					rc -= 1.0f;
+					float input = (in != null) ? in[s] : 0.0f;
+					float modAmt = modLevel ? (mod[s] * fmod) : 0.0f;
+					float crush = 10.0f * (1.0f - flev - modAmt);
+					if (crush != 0.0f) {
+						held = ((int) (input * crush + 0.999)) / crush;
+					} else {
+						held = 0.0f;
+					}
+				}
+				out[s] = held;
+			}
+			rateCount[voice] = rc;
+			out1.value[voice] = held;
+			out1.voiceSilent[voice] = false;
+		}
+	}
+
+	@Override
 	public void updateCC(int cc, double value) {
 		if (levelCC.cc == cc) {
 			level = levelCC.range(value);
