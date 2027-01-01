@@ -13,6 +13,10 @@ public class SpectralFilter extends Module {
 	public static final int STEPS = 25;
 	public static final int SUBSTEPS = 10; // how many times to adjust levels per step
 
+	private static final double ENV_SMOOTH_DECAY = 0.65; // ~2.3ms time constant at 1kHz envelope rate
+	private static final double ENV_SMOOTH_ATTACK = 1.0 - ENV_SMOOTH_DECAY;
+	private static final double LEVEL_EPSILON = 1e-5;
+
 	public boolean[][] spectralMap2 = new boolean[STEPS][BANDS];
 
 	public double resonance = 0.25f;
@@ -24,6 +28,8 @@ public class SpectralFilter extends Module {
 
 	private transient PentaBandpassFilter[][] filter;
 	private transient double[][] smoothLevels;
+	private transient double[][] levelSteps;
+	private transient double invSamplesPerEnvelope;
 	private transient int[] step, lastStep, subStep;
 	private transient float[] lastPitch;
 	private transient float[] lastSpread;
@@ -98,6 +104,8 @@ public class SpectralFilter extends Module {
 			spectralMap2 = new boolean[STEPS][BANDS];
 		}
 		smoothLevels = new double[voices][BANDS];
+		levelSteps = new double[voices][BANDS];
+		invSamplesPerEnvelope = 1.0 / Math.max(1, sampleRate / Instrument.ENVELOPE_RATE);
 		step = new int[voices];
 		lastStep = new int[voices];
 		subStep = new int[voices];
@@ -177,6 +185,43 @@ public class SpectralFilter extends Module {
 			}
 			lastStep[voice] = step[voice];
 		}
+
+		// Compute target band levels and envelope-rate smoothing
+		int voiceStep = step[voice];
+		int nextVoiceStep = voiceStep + 1 < STEPS ? voiceStep + 1 : voiceStep;
+		double subStepWeight = subStep[voice] / (double) SUBSTEPS;
+		double invSubStepWeight = 1.0 - subStepWeight;
+		boolean[] mapRow1 = spectralMap2[voiceStep];
+		boolean[] mapRow2 = spectralMap2[nextVoiceStep];
+		double[] levels = smoothLevels[voice];
+		double[] steps = levelSteps[voice];
+
+		for (int c = 0; c < BANDS; c++) {
+			double target;
+			if (voiceStep == nextVoiceStep || subStepWeight == 0.0) {
+				target = mapRow1[c] ? 1.0 : 0.0;
+			} else {
+				target = (mapRow1[c] ? invSubStepWeight : 0.0) + (mapRow2[c] ? subStepWeight : 0.0);
+			}
+			double current = levels[c];
+			if (target == 0.0 && current < LEVEL_EPSILON) {
+				levels[c] = 0.0;
+				steps[c] = 0.0;
+			} else {
+				double next = ENV_SMOOTH_DECAY * current + ENV_SMOOTH_ATTACK * target;
+				if (target == 0.0 && next < LEVEL_EPSILON) {
+					next = 0.0;
+				} else if (Math.abs(next - target) < LEVEL_EPSILON) {
+					next = target;
+				}
+				if (Math.abs(next - current) < LEVEL_EPSILON) {
+					levels[c] = next;
+					steps[c] = 0.0;
+				} else {
+					steps[c] = (next - current) * invSamplesPerEnvelope;
+				}
+			}
+		}
 	}
 
 	@Override
@@ -187,34 +232,21 @@ public class SpectralFilter extends Module {
 			}
 		} else {
 			for (int voice = startVoice; voice <= endVoice; voice++) {
-				int voiceStep = step[voice];
-				int nextVoiceStep = voiceStep + 1 < STEPS ? voiceStep + 1 : voiceStep;
-				double subStepWeight = subStep[voice] / (double) SUBSTEPS;
-				float value = 0;
+				double x = input1.value[voice];
+				double[] levels = smoothLevels[voice];
+				double[] steps = levelSteps[voice];
+				PentaBandpassFilter[] voiceFilters = filter[voice];
+				double value = 0.0;
 				for (int b = 0; b < BAND_GROUPS; b++) {
 					int c = 5 * b;
-					double vol1 = (spectralMap2[voiceStep][c] ? 0.01 : 0.00) * (1 - subStepWeight);
-					double vol2 = (spectralMap2[nextVoiceStep][c] ? 0.01 : 0.00) * subStepWeight;
-					double l1 = smoothLevels[voice][c] = 0.99 * smoothLevels[voice][c] + vol1 + vol2;
-					c += 1;
-					vol1 = (spectralMap2[voiceStep][c] ? 0.01 : 0.00) * (1 - subStepWeight);
-					vol2 = (spectralMap2[nextVoiceStep][c] ? 0.01 : 0.00) * subStepWeight;
-					double l2 = smoothLevels[voice][c] = 0.99 * smoothLevels[voice][c] + vol1 + vol2;
-					c += 1;
-					vol1 = (spectralMap2[voiceStep][c] ? 0.01 : 0.00) * (1 - subStepWeight);
-					vol2 = (spectralMap2[nextVoiceStep][c] ? 0.01 : 0.00) * subStepWeight;
-					double l3 = smoothLevels[voice][c] = 0.99 * smoothLevels[voice][c] + vol1 + vol2;
-					c += 1;
-					vol1 = (spectralMap2[voiceStep][c] ? 0.01 : 0.00) * (1 - subStepWeight);
-					vol2 = (spectralMap2[nextVoiceStep][c] ? 0.01 : 0.00) * subStepWeight;
-					double l4 = smoothLevels[voice][c] = 0.99 * smoothLevels[voice][c] + vol1 + vol2;
-					c += 1;
-					vol1 = (spectralMap2[voiceStep][c] ? 0.01 : 0.00) * (1 - subStepWeight);
-					vol2 = (spectralMap2[nextVoiceStep][c] ? 0.01 : 0.00) * subStepWeight;
-					double l5 = smoothLevels[voice][c] = 0.99 * smoothLevels[voice][c] + vol1 + vol2;
-					value += filter[voice][b].filter(input1.value[voice], l1, l2, l3, l4, l5);
+					double l1 = levels[c] += steps[c];
+					double l2 = levels[c + 1] += steps[c + 1];
+					double l3 = levels[c + 2] += steps[c + 2];
+					double l4 = levels[c + 3] += steps[c + 3];
+					double l5 = levels[c + 4] += steps[c + 4];
+					value += voiceFilters[b].filter(x, l1, l2, l3, l4, l5);
 				}
-				output1.value[voice] = value;
+				output1.value[voice] = (float) value;
 			}
 		}
 	}
