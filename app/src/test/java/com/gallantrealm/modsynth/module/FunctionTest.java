@@ -163,6 +163,38 @@ public class FunctionTest {
 	}
 
 	@Test
+	public void testTrigFunctionsNormalizedPhase() throws Exception {
+		Function fn = new Function();
+		fn.x = 1.0;
+		fn.y = 1.0;
+
+		assertEquals(0.0, fn.parse("tan(0)").evaluate(), DELTA);
+		assertEquals(1.0, fn.parse("tan(0.125)").evaluate(), DELTA);
+		assertEquals(-1.0, fn.parse("tan(-0.125)").evaluate(), DELTA);
+
+		assertEquals(0.0, fn.parse("asin(0)").evaluate(), DELTA);
+		assertEquals(0.25, fn.parse("asin(1)").evaluate(), DELTA);
+		assertEquals(-0.25, fn.parse("asin(-1)").evaluate(), DELTA);
+		assertEquals(0.15, fn.parse("asin(sin(0.15))").evaluate(), DELTA);
+
+		assertEquals(0.0, fn.parse("acos(1)").evaluate(), DELTA);
+		assertEquals(0.25, fn.parse("acos(0)").evaluate(), DELTA);
+		assertEquals(0.5, fn.parse("acos(-1)").evaluate(), DELTA);
+		assertEquals(0.35, fn.parse("acos(cos(0.35))").evaluate(), DELTA);
+
+		assertEquals(0.0, fn.parse("atan(0)").evaluate(), DELTA);
+		assertEquals(0.125, fn.parse("atan(1)").evaluate(), DELTA);
+		assertEquals(-0.125, fn.parse("atan(-1)").evaluate(), DELTA);
+		assertEquals(0.1, fn.parse("atan(tan(0.1))").evaluate(), DELTA);
+
+		assertEquals(0.0, fn.parse("atan2(0, 1)").evaluate(), DELTA);
+		assertEquals(0.25, fn.parse("atan2(1, 0)").evaluate(), DELTA);
+		assertEquals(0.5, fn.parse("atan2(0, -1)").evaluate(), DELTA);
+		assertEquals(-0.25, fn.parse("atan2(-1, 0)").evaluate(), DELTA);
+		assertEquals(0.125, fn.parse("ATAN2(y, x)").evaluate(), DELTA);
+	}
+
+	@Test
 	public void testInvalidArgumentCountsThrow() {
 		Function fn = new Function();
 		String[] invalidExpressions = {
@@ -181,6 +213,17 @@ public class FunctionTest {
 			"log(1, 2)",
 			"log10()",
 			"log10(1, 2)",
+			"tan()",
+			"tan(1, 2)",
+			"asin()",
+			"asin(1, 2)",
+			"acos()",
+			"acos(1, 2)",
+			"atan()",
+			"atan(1, 2)",
+			"atan2()",
+			"atan2(1)",
+			"atan2(1, 2, 3)",
 			"sin(1, 2)",
 			"abs()"
 		};

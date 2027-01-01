@@ -208,8 +208,11 @@ public class Function extends Module {
 		}
 	}
 
+	private static final double TWO_PI = 2.0 * Math.PI;
+	private static final double INV_TWO_PI = 1.0 / TWO_PI;
+
 	public enum Func {
-		sin(1), cos(1), sqrt(1), abs(1), round(1), signum(1), exp(1), log(1), log10(1), min(2), max(2), pow(2);
+		sin(1), cos(1), tan(1), asin(1), acos(1), atan(1), sqrt(1), abs(1), round(1), signum(1), exp(1), log(1), log10(1), min(2), max(2), pow(2), atan2(2);
 
 		public final int argCount;
 
@@ -223,9 +226,17 @@ public class Function extends Module {
 		Node[] args;
 		public double evaluate() {
 			if (func == Func.sin) {
-				return Math.sin(args[0].evaluate() * 2.0 * Math.PI);
+				return Math.sin(args[0].evaluate() * TWO_PI);
 			} else if (func == Func.cos) {
-				return Math.cos(args[0].evaluate() * 2.0 * Math.PI);
+				return Math.cos(args[0].evaluate() * TWO_PI);
+			} else if (func == Func.tan) {
+				return Math.tan(args[0].evaluate() * TWO_PI);
+			} else if (func == Func.asin) {
+				return Math.asin(args[0].evaluate()) * INV_TWO_PI;
+			} else if (func == Func.acos) {
+				return Math.acos(args[0].evaluate()) * INV_TWO_PI;
+			} else if (func == Func.atan) {
+				return Math.atan(args[0].evaluate()) * INV_TWO_PI;
 			} else if (func == Func.sqrt) {
 				return Math.sqrt(args[0].evaluate());
 			} else if (func == Func.abs) {
@@ -246,6 +257,8 @@ public class Function extends Module {
 				return Math.max(args[0].evaluate(), args[1].evaluate());
 			} else if (func == Func.pow) {
 				return Math.pow(args[0].evaluate(), args[1].evaluate());
+			} else if (func == Func.atan2) {
+				return Math.atan2(args[0].evaluate(), args[1].evaluate()) * INV_TWO_PI;
 			}
 			return 0.0;
 		}
