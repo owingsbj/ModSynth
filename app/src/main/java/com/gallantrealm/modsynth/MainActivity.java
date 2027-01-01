@@ -87,6 +87,8 @@ import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.StrictMode;
 import android.provider.MediaStore;
@@ -423,6 +425,7 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					operatorPane.setVisibility(View.GONE);
 					modGraph.setZoom(modGraph.getZoom() * 1.5f);
 					modGraph.setEditing(true);
+					updatePlaybackUiPolling();
 					// Animation graphAnimation = new ScaleAnimation(1.0f, 1.0f,
 					// 2.0f, 2.0f);
 					// graphAnimation.setDuration(2000);
@@ -443,10 +446,10 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					editGraphButton.setText(Translator.getTranslator().translate("Edit"));
 					addModuleButton.setVisibility(View.GONE);
 					deleteModuleButton.setVisibility(View.GONE);
-					updateControls();
 					try {
 						modGraph.setEditing(false);
 						synth.setInstrument(modGraph.getInstrument());
+						updateControls();
 						try {
 							synth.resume();
 						} catch (Exception e) {
@@ -502,11 +505,46 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 		modGraph.setColorIcons(colorIcons);
 	}
 
+	private static final long PLAYBACK_UI_POLL_INTERVAL_MS = 33L;
+	private final Handler playbackUiHandler = new Handler(Looper.getMainLooper());
+	private ModuleViewer activeModuleViewer;
+	private boolean playbackUiResumed;
+	private final Runnable playbackUiUpdater = new Runnable() {
+		@Override
+		public void run() {
+			if (!playbackUiResumed || modGraph == null || modGraph.isEditing()) {
+				return;
+			}
+			ModuleViewer viewer = activeModuleViewer;
+			if (viewer != null && viewer.view != null
+					&& viewer.view.getVisibility() == View.VISIBLE
+					&& viewer.needsPlaybackUIUpdates()) {
+				viewer.updatePlaybackUI();
+				playbackUiHandler.postDelayed(this, PLAYBACK_UI_POLL_INTERVAL_MS);
+			}
+		}
+	};
+
+	private void updatePlaybackUiPolling() {
+		playbackUiHandler.removeCallbacks(playbackUiUpdater);
+		if (playbackUiResumed && modGraph != null && !modGraph.isEditing()
+				&& activeModuleViewer != null
+				&& activeModuleViewer.view != null
+				&& activeModuleViewer.view.getVisibility() == View.VISIBLE
+				&& activeModuleViewer.needsPlaybackUIUpdates()) {
+			activeModuleViewer.updatePlaybackUI();
+			playbackUiHandler.postDelayed(playbackUiUpdater, PLAYBACK_UI_POLL_INTERVAL_MS);
+		}
+	}
+
 	private View lastSelectedModView;
 
 	@Override
 	protected void onDestroy() {
 		Log.d("MainActivity", ">>onDestroy");
+		playbackUiResumed = false;
+		activeModuleViewer = null;
+		playbackUiHandler.removeCallbacks(playbackUiUpdater);
 		if (instrumentSectoriDialog != null) {
 			instrumentSectoriDialog.dismiss();
 		}
@@ -1093,8 +1131,14 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 									Module outputModule = ((Instrument) synth.getInstrument()).getOutputModule();
 									if (outputModule != null) {
 										selectModule(outputModule);
+									} else {
+										activeModuleViewer = null;
+										updatePlaybackUiPolling();
 									}
 								}
+							} else {
+								activeModuleViewer = null;
+								updatePlaybackUiPolling();
 							}
 						}
 
@@ -1131,6 +1175,8 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					if (lastSelectedModView != null) {
 						lastSelectedModView.setVisibility(View.GONE);
 					}
+					activeModuleViewer = null;
+					updatePlaybackUiPolling();
 				}
 			}
 		});
@@ -1397,6 +1443,8 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 	protected void onResume() {
 		Log.d("MainActivity", ">>onResume");
 		super.onResume();
+		playbackUiResumed = true;
+		updatePlaybackUiPolling();
 		PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
 		boolean isScreenOn = pm.isScreenOn();
 		if (isScreenOn) {
@@ -1414,6 +1462,8 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 	@Override
 	protected void onPause() {
 		Log.d("MainActivity", ">>onPause");
+		playbackUiResumed = false;
+		playbackUiHandler.removeCallbacks(playbackUiUpdater);
 		super.onPause();
 		// synth.stop(); this is done in onStop so multi-window will still run the synth
 		Log.d("MainActivity", "<<onPause");
@@ -1453,10 +1503,11 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					}
 					if (module != null) {
 						noModSelectedText.setVisibility(View.GONE);
-						lastSelectedModView = ((ModuleViewer) module.getViewer((Instrument) synth.getInstrument()))
-								.getView(MainActivity.this, modViewGroup);
+						activeModuleViewer = (ModuleViewer) module.getViewer((Instrument) synth.getInstrument());
+						lastSelectedModView = activeModuleViewer.getView(MainActivity.this, modViewGroup);
 						lastSelectedModView.setVisibility(View.VISIBLE);
 					} else {
+						activeModuleViewer = null;
 						noModSelectedText.setVisibility(View.VISIBLE);
 					}
 					if (module instanceof Output) {
@@ -1464,8 +1515,11 @@ public class MainActivity extends Activity implements View.OnClickListener, Clie
 					} else {
 						scope = null;
 					}
+					updatePlaybackUiPolling();
 				} else {
+					activeModuleViewer = null;
 					scope = null;
+					updatePlaybackUiPolling();
 				}
 			}
 		});

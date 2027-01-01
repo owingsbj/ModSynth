@@ -10,6 +10,7 @@ import com.gallantrealm.modsynth.module.Function;
 import com.gallantrealm.modsynth.module.Glide;
 import com.gallantrealm.modsynth.module.Keyboard;
 import com.gallantrealm.modsynth.module.LFO;
+import com.gallantrealm.modsynth.module.Melody;
 import com.gallantrealm.modsynth.module.Mixer;
 import com.gallantrealm.modsynth.module.Module;
 import com.gallantrealm.modsynth.module.MultiOsc;
@@ -20,6 +21,7 @@ import com.gallantrealm.modsynth.module.PCM;
 import com.gallantrealm.modsynth.module.Pan;
 import com.gallantrealm.modsynth.module.Reverb;
 import com.gallantrealm.modsynth.module.SampleHold;
+import com.gallantrealm.modsynth.module.Sequencer;
 import com.gallantrealm.modsynth.module.SpectralFilter;
 
 import org.junit.Test;
@@ -1382,5 +1384,148 @@ public class BlockSynthesisTest {
 			}
 		}
 		return energy;
+	}
+
+	@SuppressWarnings("unused")
+	private static class ForbiddenAudioThreadViewer {
+		public void setCurrentStep(Integer step) {
+			throw new AssertionError("Audio thread must not invoke viewer.setCurrentStep via reflection");
+		}
+		public void setCurrentBeat(Integer beat) {
+			throw new AssertionError("Audio thread must not invoke viewer.setCurrentBeat via reflection");
+		}
+	}
+
+	@Test
+	public void testSequencerSpectralFilterAndMelodyPublishVolatileStateWithoutViewerReflection() {
+		ForbiddenAudioThreadViewer forbiddenViewer = new ForbiddenAudioThreadViewer();
+
+		// 1. Sequencer updates volatile currentStep without touching viewer
+		Sequencer seq = new Sequencer();
+		seq.activeSteps = 4;
+		seq.looping = true;
+		seq.voices = 1;
+		seq.initialize(1, SAMPLE_RATE);
+		seq.viewer = forbiddenViewer;
+
+		Module.Link clock = new Module.Link(seq, 1);
+		clock.initializeBuffers(1, 48);
+		seq.mod1 = clock;
+
+		assertEquals(-1, seq.currentStep);
+		for (int i = 0; i < 6; i++) {
+			clock.value[0] = 1.0f;
+			seq.doEnvelope(0);
+			assertEquals((i + 1) % 4, seq.currentStep);
+			clock.value[0] = 0.0f;
+			seq.doEnvelope(0);
+		}
+		// Re-initializing resets step alongside currentStep
+		seq.initialize(1, SAMPLE_RATE);
+		assertEquals(-1, seq.currentStep);
+		clock.value[0] = 1.0f;
+		seq.doEnvelope(0);
+		assertEquals(1, seq.currentStep);
+		clock.value[0] = 0.0f;
+		seq.doEnvelope(0);
+
+		// 2. SpectralFilter updates volatile currentStep without touching viewer
+		SpectralFilter sf = new SpectralFilter();
+		sf.modulation = 1.0;
+		sf.initialize(2, SAMPLE_RATE);
+		sf.viewer = forbiddenViewer;
+
+		Module.Link cutoffMod = new Module.Link(sf, 1);
+		cutoffMod.initializeBuffers(2, 48);
+		sf.mod1 = cutoffMod;
+
+		cutoffMod.value[0] = 0.5f;
+		sf.doEnvelope(0);
+		assertEquals((int) (0.5 * SpectralFilter.STEPS), sf.currentStep);
+
+		cutoffMod.value[0] = 0.8f;
+		sf.doEnvelope(0);
+		assertEquals((int) (0.8 * SpectralFilter.STEPS), sf.currentStep);
+
+		sf.mod1 = null;
+		sf.doEnvelope(0);
+		assertEquals(0, sf.currentStep);
+
+		// 3. Melody updates volatile currentBeat without touching viewer and tracks live note edits
+		Melody melody = new Melody();
+		melody.voices = 2;
+		melody.looping = true;
+		Note n1 = new Note();
+		n1.start = 0;
+		n1.duration = 2;
+		n1.pitch = 12;
+		n1.velocity = 0.8f;
+		Note n2 = new Note();
+		n2.start = 2;
+		n2.duration = 2;
+		n2.pitch = 19;
+		n2.velocity = 0.9f;
+		melody.notes.add(n1);
+		melody.notes.add(n2);
+		melody.initialize(2, SAMPLE_RATE);
+		melody.viewer = forbiddenViewer;
+
+		Module.Link melodyClock = new Module.Link(melody, 1);
+		melodyClock.initializeBuffers(2, 48);
+		melody.mod1 = melodyClock;
+
+		// Step through 4-beat loop: 1, 2, 3, 0 (initial step=0 increments to 1 on first clock)
+		int[] expectedBeats = { 1, 2, 3, 0 };
+		for (int expectedBeat : expectedBeats) {
+			melodyClock.value[0] = 1.0f;
+			melody.doEnvelope(0);
+			assertEquals(expectedBeat, melody.currentBeat);
+			melodyClock.value[0] = 0.0f;
+			melody.doEnvelope(0);
+		}
+
+		// Extend n2 duration in place and notify cache; loop length must expand to 6
+		n2.duration = 4;
+		melody.notifyNotesChanged();
+		int[] expectedExtended = { 1, 2, 3, 4, 5, 0 };
+		for (int expectedBeat : expectedExtended) {
+			melodyClock.value[0] = 1.0f;
+			melody.doEnvelope(0);
+			assertEquals(expectedBeat, melody.currentBeat);
+			melodyClock.value[0] = 0.0f;
+			melody.doEnvelope(0);
+		}
+
+		// Shrink n2 duration in place and notify cache; loop length must contract back to 4
+		n2.duration = 2;
+		melody.notifyNotesChanged();
+		for (int expectedBeat : expectedBeats) {
+			melodyClock.value[0] = 1.0f;
+			melody.doEnvelope(0);
+			assertEquals(expectedBeat, melody.currentBeat);
+			melodyClock.value[0] = 0.0f;
+			melody.doEnvelope(0);
+		}
+
+		// Re-initializing resets step alongside currentBeat
+		melodyClock.value[0] = 1.0f;
+		melody.doEnvelope(0);
+		assertEquals(1, melody.currentBeat);
+		melodyClock.value[0] = 0.0f;
+		melody.doEnvelope(0);
+		melody.initialize(2, SAMPLE_RATE);
+		assertEquals(0, melody.currentBeat);
+		melodyClock.value[0] = 1.0f;
+		melody.doEnvelope(0);
+		assertEquals(1, melody.currentBeat);
+		melodyClock.value[0] = 0.0f;
+		melody.doEnvelope(0);
+
+		// Empty melody must not throw ArithmeticException
+		melody.notes.clear();
+		melody.notifyNotesChanged();
+		melodyClock.value[0] = 1.0f;
+		melody.doEnvelope(0);
+		assertEquals(0, melody.currentBeat);
 	}
 }

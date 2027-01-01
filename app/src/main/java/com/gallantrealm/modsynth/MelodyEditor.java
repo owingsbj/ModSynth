@@ -25,6 +25,17 @@ public class MelodyEditor extends View implements View.OnTouchListener, View.OnL
 	public boolean glide = false;
 
 	public boolean dirty;
+	private Runnable onNotesChangedListener;
+
+	public void setOnNotesChangedListener(Runnable listener) {
+		this.onNotesChangedListener = listener;
+	}
+
+	private void notifyNotesChanged() {
+		if (onNotesChangedListener != null) {
+			onNotesChangedListener.run();
+		}
+	}
 
 	public MelodyEditor(Context context, AttributeSet attrs, int defStyle) {
 		super(context, attrs, defStyle);
@@ -101,6 +112,7 @@ public class MelodyEditor extends View implements View.OnTouchListener, View.OnL
 
 	public void deleteNote(Note note) {
 		notes.remove(note);
+		notifyNotesChanged();
 		invalidate();
 	}
 
@@ -272,9 +284,12 @@ public class MelodyEditor extends View implements View.OnTouchListener, View.OnL
 			postInvalidate();
 		} else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
 			if (selectedNote != null) {
-				if (selectedNote.start != beat || selectedNote.pitch != pitch) {
-					selectedNote.start = Math.max(beat - selectedNoteTouchOffset, 0);
-					selectedNote.pitch = Math.min(36, Math.max(-12, pitch));
+				int newStart = Math.max(beat - selectedNoteTouchOffset, 0);
+				int newPitch = Math.min(36, Math.max(-12, pitch));
+				if (selectedNote.start != newStart || selectedNote.pitch != newPitch) {
+					selectedNote.start = newStart;
+					selectedNote.pitch = newPitch;
+					notifyNotesChanged();
 					postInvalidate();
 					dirty = true;
 				}
@@ -299,6 +314,7 @@ public class MelodyEditor extends View implements View.OnTouchListener, View.OnL
 				note.velocity = newNoteVelocity;
 				note.continuous = this.glide;
 				notes.add(note);
+				notifyNotesChanged();
 				selectedNote = note;
 				postInvalidate();
 				dirty = true;

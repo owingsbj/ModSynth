@@ -64,6 +64,8 @@ public class Sequencer extends Module {
 		}
 	}
 
+	public transient volatile int currentStep = -1;
+
 	private transient int step;
 	private transient float sampledPitch;
 	private transient float sampledGate;
@@ -80,6 +82,8 @@ public class Sequencer extends Module {
 	@Override
 	public void initialize(int voices, int sampleRate) {
 		super.initialize(voices, sampleRate);
+		step = 0;
+		currentStep = -1;
 		if (sequenceOn == null) {
 			sequenceOn = new boolean[MAXSTEPS + 1];
 			for (int i = 0; i < MAXSTEPS; i++) {
@@ -169,10 +173,7 @@ public class Sequencer extends Module {
 					output2.value[nextVoice] = 0;
 				}
 
-				try {
-					viewer.getClass().getMethod("setCurrentStep", Integer.class).invoke(viewer, step);
-				} catch (Exception e) {
-				}
+				currentStep = step;
 
 			} else {
 

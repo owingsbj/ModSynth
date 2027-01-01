@@ -19,6 +19,8 @@ public class SpectralFilterViewer extends ModuleViewer {
 
 	SpectralFilter module;
 	int currentStep;
+	private transient SpectralControl sfControl;
+	private transient int lastDisplayedStep = -1;
 
 	public SpectralFilterViewer(Module module, Instrument instrument) {
 		super(module, instrument);
@@ -49,7 +51,8 @@ public class SpectralFilterViewer extends ModuleViewer {
 
 	@Override
 	public void onViewCreate(MainActivity mainActivity) {
-		final SpectralControl sfControl = (SpectralControl) view.findViewById(R.id.sfControl);
+		sfControl = (SpectralControl) view.findViewById(R.id.sfControl);
+		final SpectralControl sfControl = this.sfControl;
 		final View sfControls = view.findViewById(R.id.sfControls);
 		final Button sfEdit = (Button) view.findViewById(R.id.sfEdit);
 		final Button sfDone = (Button) view.findViewById(R.id.sfDone);
@@ -138,6 +141,8 @@ public class SpectralFilterViewer extends ModuleViewer {
 			}
 		});
 		((View) sfModulation.getParent()).setOnLongClickListener(MidiControlDialog.newLongClickListener(module.modulationCC));
+		lastDisplayedStep = -1;
+		updatePlaybackUI();
 	}
 
 	@Override
@@ -162,9 +167,23 @@ public class SpectralFilterViewer extends ModuleViewer {
 		}
 	}
 
+	@Override
+	public boolean needsPlaybackUIUpdates() {
+		return true;
+	}
+
+	@Override
+	public void updatePlaybackUI() {
+		int step = module.currentStep;
+		if (step != lastDisplayedStep) {
+			lastDisplayedStep = step;
+			setCurrentStep(step);
+		}
+	}
+
 	public void setCurrentStep(Integer currentStep) {
-		if (view != null) {
-			SpectralControl sfControl = (SpectralControl)view.findViewById(R.id.sfControl);
+		if (view != null && sfControl != null && currentStep != null) {
+			this.currentStep = currentStep;
 			sfControl.setCurrentStep(currentStep);
 		}
 	}

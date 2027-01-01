@@ -60,12 +60,19 @@ public class MelodyViewer extends ModuleViewer {
 	}
 
 	transient MelodyEditor melodyEditor;
+	private transient int lastDisplayedBeat = -1;
 
 	@Override
 	public void onViewCreate(final MainActivity mainActivity) {
 
 		melodyEditor = (MelodyEditor) view.findViewById(R.id.melodyEditor);
 		melodyEditor.setMelody(module.notes, module.beatsPerMeasure);
+		melodyEditor.setOnNotesChangedListener(new Runnable() {
+			@Override
+			public void run() {
+				module.notifyNotesChanged();
+			}
+		});
 
 		Button shorterButton = (Button) view.findViewById(R.id.shorterButton);
 		shorterButton.setOnClickListener(new View.OnClickListener() {
@@ -73,6 +80,7 @@ public class MelodyViewer extends ModuleViewer {
 				Note note = melodyEditor.getSelectedNote();
 				if (note != null && note.duration > 1) {
 					note.duration--;
+					module.notifyNotesChanged();
 					melodyEditor.invalidate();
 				}
 			}
@@ -83,6 +91,7 @@ public class MelodyViewer extends ModuleViewer {
 				Note note = melodyEditor.getSelectedNote();
 				if (note != null && note.duration < module.beatsPerMeasure) {
 					note.duration++;
+					module.notifyNotesChanged();
 					melodyEditor.invalidate();
 				}
 			}
@@ -198,6 +207,8 @@ public class MelodyViewer extends ModuleViewer {
 				onContinueMidiFileSelect(mainActivity);
 			}
 		});
+		lastDisplayedBeat = -1;
+		updatePlaybackUI();
 	}
 
 	public void onContinueMidiFileSelect(MainActivity mainActivity) {
@@ -239,7 +250,7 @@ public class MelodyViewer extends ModuleViewer {
 		
 		// TODO: add ability to select track and subsection
 		
-		module.notes = new ArrayList<Note>();
+		ArrayList<Note> loadedNotes = new ArrayList<Note>();
 		ArrayList<Note> unfinishedNotes = new ArrayList<Note>();
 		int resolution = midi.getResolution(); // ticks per quarter note (beat)
 		int minStart = 100000;
@@ -255,7 +266,7 @@ public class MelodyViewer extends ModuleViewer {
 				note.velocity = noteOn.getVelocity() / 127.0f;
 				note.duration = 1;
 				if (note.velocity > 0) { // a true note on
-					module.notes.add(note);
+					loadedNotes.add(note);
 					unfinishedNotes.add(note);
 				} else {  // an off note, find the corresponding on note
 					for (Note unfinishedNote : unfinishedNotes) {
@@ -281,18 +292,34 @@ public class MelodyViewer extends ModuleViewer {
 			}
 		}
 		// adjust to get the start at zero
-		for (Note note : module.notes) {
+		for (Note note : loadedNotes) {
 			note.start = note.start - minStart;
 		}
 //		System.out.println("The new stuff:");
 //		for (Note note : module.notes) {
 //			System.out.println("  Note: start = " + note.start +"  pitch = "+note.pitch+"  velocity = " + note.velocity +"  duration = "+note.duration);
 //		}
+		module.notes = loadedNotes;
+		module.notifyNotesChanged();
 		melodyEditor.setMelody(module.notes, module.beatsPerMeasure);
 	}
 
+	@Override
+	public boolean needsPlaybackUIUpdates() {
+		return true;
+	}
+
+	@Override
+	public void updatePlaybackUI() {
+		int beat = module.currentBeat;
+		if (beat != lastDisplayedBeat) {
+			lastDisplayedBeat = beat;
+			setCurrentBeat(beat);
+		}
+	}
+
 	public void setCurrentBeat(Integer step) {
-		if (melodyEditor != null) {
+		if (melodyEditor != null && step != null) {
 			melodyEditor.setCurrentBeat(step);
 		}
 	}

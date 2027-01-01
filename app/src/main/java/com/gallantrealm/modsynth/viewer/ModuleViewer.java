@@ -338,4 +338,18 @@ public abstract class ModuleViewer {
 	 */
 	public void updateCC(int cc, double value) {
 	}
+
+	/**
+	 * Returns true if this viewer displays live audio-thread playback state
+	 * (such as current step/beat) and should be polled on the UI thread while visible.
+	 */
+	public boolean needsPlaybackUIUpdates() {
+		return false;
+	}
+
+	/**
+	 * Polled on the UI thread at display rate while this viewer is active and visible.
+	 */
+	public void updatePlaybackUI() {
+	}
 }

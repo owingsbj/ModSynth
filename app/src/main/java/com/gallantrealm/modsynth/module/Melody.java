@@ -6,7 +6,7 @@ import com.gallantrealm.modsynth.Note;
 public class Melody extends Module {
 	private static final long serialVersionUID = 1L;
 
-	public ArrayList<Note> notes = new ArrayList<Note>();
+	public volatile ArrayList<Note> notes = new ArrayList<Note>();
 	public boolean looping = true;
 	public boolean retrigger;
 	public boolean stutter;
@@ -52,6 +52,8 @@ public class Melody extends Module {
 		}
 	}
 
+	public transient volatile int currentBeat;
+
 	private transient int step;
 	private transient float sampledPitch;
 	private transient float sampledGate;
@@ -66,6 +68,17 @@ public class Melody extends Module {
 	private transient Note[] outNotes;
 	private transient float[] outPitches;
 	private transient float[] outLevels;
+	private transient int notesVersionCounter;
+	private transient volatile int notesVersion;
+	private transient int cachedNotesVersion;
+	private transient int cachedMaxDuration;
+	private transient ArrayList<Note> cachedNotesRef;
+	private transient int cachedNotesSize = -1;
+
+	public synchronized void notifyNotesChanged() {
+		notesVersionCounter++;
+		notesVersion = notesVersionCounter;
+	}
 
 	public int getRequiredVoices() {
 		return Math.max(1, voices);
@@ -82,6 +95,11 @@ public class Melody extends Module {
 		outNotes = new Note[voices];
 		outPitches = new float[voices];
 		outLevels = new float[voices];
+		step = 0;
+		currentBeat = 0;
+		cachedNotesVersion = 0;
+		cachedNotesRef = null;
+		cachedNotesSize = -1;
 	}
 
 	@Override
@@ -114,8 +132,11 @@ public class Melody extends Module {
 			output2.value[v] = (inputGate > 0.0f) ? outLevels[v] : 0.0f;
 		}
 
-		int maxDuration = getMaxDuration();
-		if ((lastInputGate <= 0 && inputGate > 0) || (lastInputGate > 0 && inputGate <= 0)) {
+		boolean gateEdge = (lastInputGate <= 0 && inputGate > 0) || (lastInputGate > 0 && inputGate <= 0);
+		boolean stepEdge = (inputStepTrigger > 0 && lastStepTrigger <= 0);
+		int maxDuration = (gateEdge || stepEdge) ? getMaxDuration() : 0;
+
+		if (gateEdge) {
 			sampledPitch = inputPitch;
 			sampledGate = inputGate;
 			if (retrigger || step > maxDuration) {
@@ -132,7 +153,7 @@ public class Melody extends Module {
 			}
 		}
 
-		if (inputStepTrigger > 0 && lastStepTrigger <= 0) {
+		if (stepEdge) {
 
 			// move to the next step
 			if (random) { // random
@@ -140,22 +161,16 @@ public class Melody extends Module {
 			} else {
 				step += 1;
 				if (looping || input2 == null) {
-					try {
+					if (maxDuration > 0) {
 						step %= maxDuration;
-					} catch (ArithmeticException e) {
+					} else {
 						step = 0;
 					}
 				} else {
 					step = Math.min(step, maxDuration + 1);
 				}
 			}
-			if (viewer != null) {
-				try {
-					viewer.getClass().getMethod("setCurrentBeat", Integer.class).invoke(viewer, step);
-				} catch (Exception e) {
-					e.printStackTrace();
-				}
-			}
+			currentBeat = step;
 
 			currentPitch = sampledPitch;
 			currentGate = sampledGate;
@@ -205,20 +220,58 @@ public class Melody extends Module {
 	}
 
 	private int getNotesAt(int step, Note[] nextNotes) {
+		ArrayList<Note> list = notes;
+		if (list == null) {
+			return 0;
+		}
 		int n = 0;
-		for (Note note : notes) {
-			if (note.start <= step && note.start + note.duration > step) {
-				nextNotes[n] = note;
-				n += 1;
+		int maxNotes = nextNotes.length;
+		int size = list.size();
+		for (int i = 0; i < size && n < maxNotes; i++) {
+			try {
+				Note note = list.get(i);
+				if (note != null && note.start <= step && note.start + note.duration > step) {
+					nextNotes[n] = note;
+					n += 1;
+				}
+			} catch (IndexOutOfBoundsException e) {
+				break;
 			}
 		}
 		return n;
 	}
 
 	private int getMaxDuration() {
+		int ver = notesVersion;
+		ArrayList<Note> list = notes;
+		if (list == null) {
+			return 0;
+		}
+		int size = list.size();
+		if (ver == cachedNotesVersion && list == cachedNotesRef && size == cachedNotesSize) {
+			return cachedMaxDuration;
+		}
 		int max = 0;
-		for (Note note : notes) {
-			max = Math.max(max, note.start + note.duration);
+		boolean incomplete = false;
+		for (int i = 0; i < size; i++) {
+			try {
+				Note note = list.get(i);
+				if (note != null) {
+					int end = note.start + note.duration;
+					if (end > max) {
+						max = end;
+					}
+				}
+			} catch (IndexOutOfBoundsException e) {
+				incomplete = true;
+				break;
+			}
+		}
+		if (!incomplete) {
+			cachedNotesVersion = ver;
+			cachedNotesRef = list;
+			cachedNotesSize = size;
+			cachedMaxDuration = max;
 		}
 		return max;
 	}

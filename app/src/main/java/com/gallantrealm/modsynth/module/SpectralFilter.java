@@ -26,6 +26,8 @@ public class SpectralFilter extends Module {
 	public CC spreadCC;
 	public CC modulationCC;
 
+	public transient volatile int currentStep;
+
 	private transient PentaBandpassFilter[][] filter;
 	private transient double[][] smoothLevels;
 	private transient double[][] levelSteps;
@@ -112,6 +114,7 @@ public class SpectralFilter extends Module {
 		step = new int[voices];
 		lastStep = new int[voices];
 		subStep = new int[voices];
+		currentStep = 0;
 		lastPitch = new float[voices];
 		lastSpread = new float[voices];
 		lastResonance = new double[voices];
@@ -179,14 +182,13 @@ public class SpectralFilter extends Module {
 				step[voice] = s;
 				subStep[voice] = (int) ((pos - s) * SUBSTEPS);
 			}
-			if (step[voice] != lastStep[voice] && viewer != null) {
-				try {
-					viewer.getClass().getMethod("setCurrentStep", Integer.class).invoke(viewer, step[voice]);
-				} catch (Exception e) {
-					e.printStackTrace();
-				}
+			if (step[voice] != lastStep[voice]) {
+				currentStep = step[voice];
 			}
 			lastStep[voice] = step[voice];
+		} else if (lastStep[voice] != 0) {
+			currentStep = 0;
+			lastStep[voice] = 0;
 		}
 
 		// Compute target band levels and envelope-rate smoothing

@@ -9,6 +9,7 @@ import com.gallantrealm.modsynth.module.Module;
 import com.gallantrealm.modsynth.module.Sequencer;
 import android.annotation.SuppressLint;
 import android.graphics.Canvas;
+import android.os.Looper;
 import android.view.View;
 import android.view.View.OnClickListener;
 import android.widget.AdapterView;
@@ -27,6 +28,7 @@ public class SequencerViewer extends ModuleViewer {
 	VerticalBalanceSlider[] seekBars;
 	ToggleButton[] buttons;
 	private transient boolean maximized;
+	private transient int lastDisplayedStep = -2;
 
 	public SequencerViewer(Module module, Instrument instrument) {
 		super(module, instrument);
@@ -251,16 +253,39 @@ public class SequencerViewer extends ModuleViewer {
 		
 		view.findViewById(R.id.sequencerControls).setVisibility(View.GONE);
 		view.findViewById(R.id.sequencerNotes).setVisibility(View.VISIBLE);
+		lastDisplayedStep = -2;
 		updateSequenceControls();
+		updatePlaybackUI();
+	}
+
+	@Override
+	public boolean needsPlaybackUIUpdates() {
+		return true;
+	}
+
+	@Override
+	public void updatePlaybackUI() {
+		int step = module.currentStep;
+		if (step != lastDisplayedStep) {
+			lastDisplayedStep = step;
+			setCurrentStep(step);
+		}
 	}
 
 	@SuppressLint("NewApi")
 	public void setCurrentStep(Integer currentStep) {
 		if (view != null && seekBars != null) {
+			boolean onMainThread = (Looper.myLooper() == Looper.getMainLooper());
+			int step = (currentStep != null) ? currentStep : -1;
 			for (int i = 0; i < seekBars.length; i++) {
 				VerticalBalanceSlider seekBar = seekBars[i];
-				if (seekBar.isActivated() != (i == currentStep)) {
-					seekBar.setThumbLight(i == currentStep);
+				boolean active = (i == step);
+				if (seekBar.isActivated() != active) {
+					if (onMainThread) {
+						seekBar.setActivated(active);
+					} else {
+						seekBar.setThumbLight(active);
+					}
 				}
 			}
 		}
