@@ -139,24 +139,22 @@ public final class BiQuadraticFilter {
 //			break;
 		}
 		// prescale filter constants
-		b0 /= a0;
-		b1 /= a0;
-		b2 /= a0;
-		a1 /= a0;
-		a2 /= a0;
-		
-		double p1h = b0 + b1 + b2;
-		double p2h = 1.0 + a1 + a2;
-		p1 = p1h * p1h;
-		p2 = p2h * p2h;
-		bb = (b0 * b1 + 4.0 * b0 * b2 + b1 * b2);
-		aa = (a1 + 4.0 * a2 + a1 * a2);
+		double invA0 = 1.0 / a0;
+		b0 *= invA0;
+		b1 *= invA0;
+		b2 *= invA0;
+		a1 *= invA0;
+		a2 *= invA0;
 	}
-	
-	double p1, p2, bb, aa;
 
 	// provide a static amplitude result for testing
 	public final double result(double f) {
+		double p1h = b0 + b1 + b2;
+		double p2h = 1.0 + a1 + a2;
+		double p1 = p1h * p1h;
+		double p2 = p2h * p2h;
+		double bb = b0 * b1 + 4.0 * b0 * b2 + b1 * b2;
+		double aa = a1 + 4.0 * a2 + a1 * a2;
 		double ph = Math.sin(Math.PI * f / sample_rate);
 		double phi = ph * ph;
 		double phisquared = phi * phi;

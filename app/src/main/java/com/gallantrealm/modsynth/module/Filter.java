@@ -1,9 +1,11 @@
 package com.gallantrealm.modsynth.module;
 
+import java.util.Arrays;
 import com.gallantrealm.modsynth.BiQuadraticFilter;
 
 public class Filter extends Module {
 	private static final long serialVersionUID = 1L;
+	private static final double SMOOTH_EPSILON = 1e-5;
 
 	public BiQuadraticFilter.Type filterType = BiQuadraticFilter.Type.LOWPASS;
 	public double resonance = 0.5f;
@@ -53,14 +55,22 @@ public class Filter extends Module {
 				filter[v] = new BiQuadraticFilter(filterType, 100, sampleRate, resonance);
 			}
 		}
+		if (lastCutoff != null) {
+			Arrays.fill(lastCutoff, Double.NaN);
+		}
+		if (lastResonance != null) {
+			Arrays.fill(lastResonance, Double.NaN);
+		}
 	}
 
 	transient double[] lastCutoff;
+	transient double[] lastResonance;
 
 	@Override
 	public void initialize(int voices, int sampleRate) {
 		super.initialize(voices, sampleRate);
 		lastCutoff = new double[voices];
+		lastResonance = new double[voices];
 		filter = new BiQuadraticFilter[voices];
 		setupFilters();
 		if (resonanceCC == null) {
@@ -84,22 +94,32 @@ public class Filter extends Module {
 	public void doEnvelope(int voice) {
 		if (resonance > 0) {
 			if (voice == 0) {
-				if (smoothResonance - resonance > 0.25 || smoothResonance - resonance < -0.25) {
+				double dRes = smoothResonance - resonance;
+				if (dRes > 0.25 || dRes < -0.25 || Math.abs(dRes) < SMOOTH_EPSILON) {
 					smoothResonance = resonance;
 				} else {
 					smoothResonance = 0.9 * smoothResonance + 0.1 * resonance;
+					if (Math.abs(smoothResonance - resonance) < SMOOTH_EPSILON) {
+						smoothResonance = resonance;
+					}
 				}
-				if (smoothCutofff - cutoff > 0.25 || smoothCutofff - cutoff < -0.25) {
+				double dCut = smoothCutofff - cutoff;
+				if (dCut > 0.25 || dCut < -0.25 || Math.abs(dCut) < SMOOTH_EPSILON) {
 					smoothCutofff = cutoff;
 				} else {
 					smoothCutofff = 0.9 * smoothCutofff + 0.1 * cutoff;
+					if (Math.abs(smoothCutofff - cutoff) < SMOOTH_EPSILON) {
+						smoothCutofff = cutoff;
+					}
 				}
 			}
-			if (smoothResonance != resonance) {
+			boolean qChanged = (lastResonance[voice] != smoothResonance);
+			if (qChanged) {
+				lastResonance[voice] = smoothResonance;
 				filter[voice].setQ(smoothResonance);
 			}
 			float fcutoff = (float) (smoothCutofff + ((mod1 != null) ? sweep * mod1.value[voice] : 0));
-			if (smoothResonance != resonance || lastCutoff[voice] != fcutoff) {
+			if (qChanged || lastCutoff[voice] != fcutoff) {
 				lastCutoff[voice] = fcutoff;
 				float frequency = Math.max(1, Math.min(10000, cutoffToFrequency(fcutoff)));
 				frequency = Math.max(0.0f, Math.min(frequency, sampleRate / 2.0f));
@@ -108,7 +128,8 @@ public class Filter extends Module {
 					filter[voice].reset();
 				}
 			}
-		} else {
+		} else if (lastResonance[voice] != 0.0) {
+			lastResonance[voice] = 0.0;
 			filter[voice].setQ(0);
 		}
 	}

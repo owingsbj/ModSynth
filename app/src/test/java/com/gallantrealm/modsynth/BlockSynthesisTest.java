@@ -1728,4 +1728,82 @@ public class BlockSynthesisTest {
 		h2.initialize(1, 48000);
 		assertFalse(getOscWaveTable(h1) == getOscWaveTable(h2));
 	}
+
+	@Test
+	public void testFilterSmoothingConvergesWithoutStallAndBiQuadResultIsExact() throws Exception {
+		Filter filter = new Filter();
+		filter.filterType = BiQuadraticFilter.Type.LOWPASS;
+		filter.resonance = 0.5;
+		filter.cutoff = 0.6;
+		filter.initialize(4, SAMPLE_RATE);
+
+		for (int v = 0; v < 4; v++) {
+			filter.doEnvelope(v);
+		}
+
+		// Small change triggers exponential smoothing (|delta| < 0.25)
+		filter.resonance = 0.55;
+		filter.cutoff = 0.65;
+		for (int tick = 0; tick < 200; tick++) {
+			for (int v = 0; v < 4; v++) {
+				filter.doEnvelope(v);
+			}
+		}
+
+		java.lang.reflect.Field fSmoothRes = Filter.class.getDeclaredField("smoothResonance");
+		java.lang.reflect.Field fSmoothCut = Filter.class.getDeclaredField("smoothCutofff");
+		java.lang.reflect.Field fFilters = Filter.class.getDeclaredField("filter");
+		fSmoothRes.setAccessible(true);
+		fSmoothCut.setAccessible(true);
+		fFilters.setAccessible(true);
+
+		assertEquals("smoothResonance must snap to exact target without IEEE-754 stall",
+				0.55, fSmoothRes.getDouble(filter), 0.0);
+		assertEquals("smoothCutofff must snap to exact target without IEEE-754 stall",
+				0.65, fSmoothCut.getDouble(filter), 0.0);
+
+		BiQuadraticFilter[] bqs = (BiQuadraticFilter[]) fFilters.get(filter);
+		assertNotNull(bqs);
+		double expectedFreq = Math.max(1, Math.min(10000, filter.cutoffToFrequency(0.65f)));
+		for (int v = 0; v < 4; v++) {
+			assertEquals("Voice " + v + " Q must reach final snapped resonance", 0.55, bqs[v].getQ(), 0.0);
+			assertEquals("Voice " + v + " frequency must match target cutoff", expectedFreq, bqs[v].getFrequency(), 1e-4);
+		}
+
+		// Verify resonance 0 -> >0 re-enables Q and frequency cleanly on all voices
+		filter.resonance = 0.0;
+		for (int v = 0; v < 4; v++) {
+			filter.doEnvelope(v);
+		}
+		for (int v = 0; v < 4; v++) {
+			assertEquals(1e-9, bqs[v].getQ(), 0.0);
+		}
+		filter.resonance = 2.0;
+		for (int v = 0; v < 4; v++) {
+			filter.doEnvelope(v);
+		}
+		for (int v = 0; v < 4; v++) {
+			assertEquals(2.0, bqs[v].getQ(), 0.0);
+		}
+
+		// Verify setupFilters() resets per-voice caches so recreated filters get configured
+		filter.filterType = BiQuadraticFilter.Type.BANDPASS;
+		filter.setupFilters();
+		bqs = (BiQuadraticFilter[]) fFilters.get(filter);
+		for (int v = 0; v < 4; v++) {
+			filter.doEnvelope(v);
+			assertEquals(expectedFreq, bqs[v].getFrequency(), 1e-4);
+		}
+
+		// Verify BiQuadraticFilter.result() and log_result() remain accurate after lazy refactor
+		BiQuadraticFilter lp = new BiQuadraticFilter(BiQuadraticFilter.Type.LOWPASS, 1000.0, 48000.0, 0.7071);
+		assertEquals("Lowpass DC power gain should be 1.0", 1.0, lp.result(0.0), 1e-6);
+		assertEquals("Lowpass cutoff dB should be ~-3 dB", -3.01, lp.log_result(1000.0), 0.1);
+		BiQuadraticFilter hp = new BiQuadraticFilter(BiQuadraticFilter.Type.HIGHPASS, 1000.0, 48000.0, 0.7071);
+		assertEquals("Highpass DC power gain should be 0.0", 0.0, hp.result(0.0), 1e-6);
+		BiQuadraticFilter bp = new BiQuadraticFilter(BiQuadraticFilter.Type.BANDPASS, 1000.0, 48000.0, 2.0);
+		assertEquals("Bandpass center power gain should be 1.0", 1.0, bp.result(1000.0), 1e-6);
+		BiQuadraticFilter notch = new BiQuadraticFilter(BiQuadraticFilter.Type.NOTCH, 1000.0, 48000.0, 2.0);
+		assertEquals("Notch center power gain should be 0.0", 0.0, notch.result(1000.0), 1e-6);
+	}
 }
