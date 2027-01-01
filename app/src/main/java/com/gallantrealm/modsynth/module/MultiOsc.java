@@ -38,7 +38,6 @@ public class MultiOsc extends Oscillator {
 			fp_phase5[i] = (int) (30000000000.0 * Math.random());
 		}
 		lastChorusWidth = new double[voices];
-		updateWaveTable();
 		if (chorusWidthCC == null) {
 			chorusWidthCC = new CC();
 		}

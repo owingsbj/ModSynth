@@ -1,16 +1,24 @@
 package com.gallantrealm.modsynth.module;
 
 import java.io.Serializable;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import com.gallantrealm.android.Translator;
 import com.gallantrealm.modsynth.FastMath;
 
 public class Oscillator extends Module {
 	private static final long serialVersionUID = 1L;
 
-	transient float[][] sharedSquareTable;
-	transient float[][] sharedSawtoothTable;
-	transient float[][] sharedTriangleTable;
-	transient float[][] sharedSinTable;
+	private static final int RATE_DIVISOR_COUNT = 4;
+	private static final Object WAVE_TABLE_LOCK = new Object();
+	private static final AtomicReferenceArray<float[][]> sharedSquareTables = new AtomicReferenceArray<>(RATE_DIVISOR_COUNT);
+	private static final AtomicReferenceArray<float[][]> sharedSawtoothTables = new AtomicReferenceArray<>(RATE_DIVISOR_COUNT);
+	private static final AtomicReferenceArray<float[][]> sharedTriangleTables = new AtomicReferenceArray<>(RATE_DIVISOR_COUNT);
+	private static final AtomicReferenceArray<float[][]> sharedSinTables = new AtomicReferenceArray<>(RATE_DIVISOR_COUNT);
+	private static float[][] sharedSquareBase;
+	private static float[][] sharedSawtoothBase;
+	private static float[][] sharedTriangleBase;
+	private static float[] sharedSinRow;
+	private static float[] emptyWaveRow;
 
 	static final int K64 = 65536;
 	static final int WAVE_SIZE = 4096; // number of samples in the wave table
@@ -66,7 +74,7 @@ public class Oscillator extends Module {
 
 	transient int[] fp_freq1;
 	transient int[] fp_phase1;
-	transient float[][] newWaveTable;
+	transient volatile float[][] newWaveTable;
 	transient int[] waveOctave; // used to index new wave table
 	transient float[] waveOctaveWeight; // used to blend wave tables between octaves
 	transient float[] randomizer; // used in noise
@@ -111,97 +119,184 @@ public class Oscillator extends Module {
 		return "Out";
 	}
 
-	public void updateWaveTable() {
-		int rateDivisor = 0;
+	private static int getRateDivisor(int sampleRate) {
 		if (sampleRate >= 40000) {
-			rateDivisor = 0;
+			return 0;
 		} else if (sampleRate >= 20000) {
-			rateDivisor = 1;
+			return 1;
 		} else if (sampleRate >= 10000) {
-			rateDivisor = 2;
+			return 2;
 		} else {
-			rateDivisor = 3;
+			return 3;
 		}
+	}
+
+	private static float[] getEmptyWaveRow() {
+		if (emptyWaveRow == null) {
+			emptyWaveRow = new float[WAVE_SIZE];
+		}
+		return emptyWaveRow;
+	}
+
+	private static float[][] createRateDivisorView(float[][] base, int rateDivisor) {
+		if (rateDivisor == 0) {
+			return base;
+		}
+		float[] empty = getEmptyWaveRow();
+		float[][] view = new float[MAX_OCTAVE][];
+		view[0] = base[0];
+		for (int w = 1; w < MAX_OCTAVE; w++) {
+			int src = w + rateDivisor;
+			view[w] = (src < MAX_OCTAVE) ? base[src] : empty;
+		}
+		return view;
+	}
+
+	private static float[][] getSharedSquareTable(int rateDivisor) {
+		float[][] cached = sharedSquareTables.get(rateDivisor);
+		if (cached != null) {
+			return cached;
+		}
+		synchronized (WAVE_TABLE_LOCK) {
+			cached = sharedSquareTables.get(rateDivisor);
+			if (cached != null) {
+				return cached;
+			}
+			if (sharedSquareBase == null) {
+				float[][] base = new float[MAX_OCTAVE][WAVE_SIZE];
+				for (int i = 0; i < WAVE_SIZE; i++) {
+					base[0][i] = (i < WAVE_SIZE / 2) ? 1.0f : -1.0f;
+				}
+				for (int w = 1; w < MAX_OCTAVE; w++) {
+					int maxHarmonic = 1 << (MAX_OCTAVE - 1 - w);
+					float[] row = base[w];
+					for (int i = 0; i < WAVE_SIZE; i++) {
+						float sum = 0.0f;
+						for (int h = 1; h <= maxHarmonic; h += 2) {
+							sum += FastMath.sin(FastMath.toRadians(360.0f * h * i / WAVE_SIZE)) / h;
+						}
+						row[i] = sum;
+					}
+				}
+				sharedSquareBase = base;
+			}
+			cached = createRateDivisorView(sharedSquareBase, rateDivisor);
+			sharedSquareTables.set(rateDivisor, cached);
+			return cached;
+		}
+	}
+
+	private static float[][] getSharedSawtoothTable(int rateDivisor) {
+		float[][] cached = sharedSawtoothTables.get(rateDivisor);
+		if (cached != null) {
+			return cached;
+		}
+		synchronized (WAVE_TABLE_LOCK) {
+			cached = sharedSawtoothTables.get(rateDivisor);
+			if (cached != null) {
+				return cached;
+			}
+			if (sharedSawtoothBase == null) {
+				float[][] base = new float[MAX_OCTAVE][WAVE_SIZE];
+				for (int i = 0; i < WAVE_SIZE; i++) {
+					base[0][i] = 2.0f * (WAVE_SIZE - i) / WAVE_SIZE - 1.0f;
+				}
+				for (int w = 1; w < MAX_OCTAVE; w++) {
+					int maxHarmonic = 1 << (MAX_OCTAVE - 1 - w);
+					float[] row = base[w];
+					for (int i = 0; i < WAVE_SIZE; i++) {
+						float sum = 0.0f;
+						for (int h = 1; h <= maxHarmonic; h++) {
+							sum += FastMath.sin(FastMath.toRadians(360.0f * h * i / WAVE_SIZE)) / h / 2.0;
+						}
+						row[i] = sum;
+					}
+				}
+				sharedSawtoothBase = base;
+			}
+			cached = createRateDivisorView(sharedSawtoothBase, rateDivisor);
+			sharedSawtoothTables.set(rateDivisor, cached);
+			return cached;
+		}
+	}
+
+	private static float[][] getSharedTriangleTable(int rateDivisor) {
+		float[][] cached = sharedTriangleTables.get(rateDivisor);
+		if (cached != null) {
+			return cached;
+		}
+		synchronized (WAVE_TABLE_LOCK) {
+			cached = sharedTriangleTables.get(rateDivisor);
+			if (cached != null) {
+				return cached;
+			}
+			if (sharedTriangleBase == null) {
+				float[][] base = new float[MAX_OCTAVE][WAVE_SIZE];
+				for (int i = 0; i < WAVE_SIZE; i++) {
+					if (i < WAVE_SIZE / 2) {
+						base[0][i] = (float) (4 * i) / (float) WAVE_SIZE - 1.0f;
+					} else {
+						base[0][i] = 3.0f - (float) (4 * i) / (float) WAVE_SIZE;
+					}
+				}
+				for (int w = 1; w < MAX_OCTAVE; w++) {
+					int maxHarmonic = 1 << (MAX_OCTAVE - 1 - w);
+					float[] row = base[w];
+					for (int i = 0; i < WAVE_SIZE; i++) {
+						float sum = 0.0f;
+						int sign = 2;
+						for (int h = 1; h <= maxHarmonic; h += 2) {
+							sum += sign * FastMath.sin(FastMath.toRadians(360.0f * h * i / WAVE_SIZE)) / (2 * h * h);
+							sign *= -1;
+						}
+						row[i] = sum;
+					}
+				}
+				sharedTriangleBase = base;
+			}
+			cached = createRateDivisorView(sharedTriangleBase, rateDivisor);
+			sharedTriangleTables.set(rateDivisor, cached);
+			return cached;
+		}
+	}
+
+	private static float[][] getSharedSinTable(int rateDivisor) {
+		float[][] cached = sharedSinTables.get(rateDivisor);
+		if (cached != null) {
+			return cached;
+		}
+		synchronized (WAVE_TABLE_LOCK) {
+			cached = sharedSinTables.get(rateDivisor);
+			if (cached != null) {
+				return cached;
+			}
+			if (sharedSinRow == null) {
+				float[] row = new float[WAVE_SIZE];
+				for (int i = 0; i < WAVE_SIZE; i++) {
+					row[i] = FastMath.sin(FastMath.toRadians(360.0f * i / WAVE_SIZE));
+				}
+				sharedSinRow = row;
+			}
+			float[] empty = getEmptyWaveRow();
+			float[][] view = new float[MAX_OCTAVE][];
+			for (int w = 0; w < MAX_OCTAVE; w++) {
+				view[w] = (w + rateDivisor < MAX_OCTAVE) ? sharedSinRow : empty;
+			}
+			sharedSinTables.set(rateDivisor, view);
+			return view;
+		}
+	}
+
+	public void updateWaveTable() {
+		int rateDivisor = getRateDivisor(sampleRate);
 		if (waveForm == WaveForm.SQUARE_WAVE) {
-			if (sharedSquareTable == null) {
-				sharedSquareTable = new float[MAX_OCTAVE][WAVE_SIZE];
-				for (int i = 0; i < WAVE_SIZE; i++) {
-					if (i < WAVE_SIZE / 2) {
-						sharedSquareTable[0][i] = 1.0f;
-					} else {
-						sharedSquareTable[0][i] = -1.0f;
-					}
-				}
-				for (int w = 1; w < MAX_OCTAVE; w++) {
-					if (MAX_OCTAVE - 1 - w - rateDivisor >= 0) {
-						int maxHarmonic = 1 << MAX_OCTAVE - 1 - w - rateDivisor;
-						for (int i = 0; i < WAVE_SIZE; i++) {
-							sharedSquareTable[w][i] = 0;
-							for (int h = 1; h <= maxHarmonic; h += 2) {
-								sharedSquareTable[w][i] += FastMath.sin(FastMath.toRadians(360.0f * h * i / WAVE_SIZE)) / h;
-							}
-						}
-					}
-				}
-			}
-			newWaveTable = sharedSquareTable;
+			newWaveTable = getSharedSquareTable(rateDivisor);
 		} else if (waveForm == WaveForm.SAWTOOTH_WAVE || waveForm == WaveForm.PULSE_WAVE) {
-			if (sharedSawtoothTable == null) {
-				sharedSawtoothTable = new float[MAX_OCTAVE][WAVE_SIZE];
-				for (int i = 0; i < WAVE_SIZE; i++) {
-					sharedSawtoothTable[0][i] = 2.0f * (WAVE_SIZE - i) / WAVE_SIZE - 1.0f;
-				}
-				for (int w = 1; w < MAX_OCTAVE; w++) {
-					if (MAX_OCTAVE - 1 - w - rateDivisor >= 0) {
-						int maxHarmonic = 1 << MAX_OCTAVE - 1 - w - rateDivisor;
-						for (int i = 0; i < WAVE_SIZE; i++) {
-							sharedSawtoothTable[w][i] = 0;
-							for (int h = 1; h <= maxHarmonic; h++) {
-								sharedSawtoothTable[w][i] += FastMath.sin(FastMath.toRadians(360.0f * h * i / WAVE_SIZE)) / h / 2.0;
-							}
-						}
-					}
-				}
-			}
-			newWaveTable = sharedSawtoothTable;
+			newWaveTable = getSharedSawtoothTable(rateDivisor);
 		} else if (waveForm == WaveForm.TRIANGLE_WAVE) {
-			if (sharedTriangleTable == null) {
-				sharedTriangleTable = new float[MAX_OCTAVE][WAVE_SIZE];
-				for (int i = 0; i < WAVE_SIZE; i++) {
-					if (i < WAVE_SIZE / 2) {
-						sharedTriangleTable[0][i] = (float) (4 * i) / (float) WAVE_SIZE - 1.0f;
-					} else {
-						sharedTriangleTable[0][i] = 3.0f - (float) (4 * i) / (float) WAVE_SIZE;
-					}
-				}
-				for (int w = 1; w < MAX_OCTAVE; w++) {
-					if (MAX_OCTAVE - 1 - w - rateDivisor >= 0) {
-						int maxHarmonic = 1 << MAX_OCTAVE - 1 - w - rateDivisor;
-						for (int i = 0; i < WAVE_SIZE; i++) {
-							sharedTriangleTable[w][i] = 0;
-							int sign = 2;
-							for (int h = 1; h <= maxHarmonic; h += 2) {
-								sharedTriangleTable[w][i] += sign * FastMath.sin(FastMath.toRadians(360.0f * h * i / WAVE_SIZE)) / (2 * h * h);
-								sign *= -1;
-							}
-						}
-					}
-				}
-			}
-			newWaveTable = sharedTriangleTable;
+			newWaveTable = getSharedTriangleTable(rateDivisor);
 		} else if (waveForm == WaveForm.SINE_WAVE) {
-			if (sharedSinTable == null) {
-				sharedSinTable = new float[MAX_OCTAVE][WAVE_SIZE];
-				for (int i = 0; i < WAVE_SIZE; i++) {
-					float y = (float) FastMath.sin(FastMath.toRadians(360.0f * i / WAVE_SIZE));
-					for (int w = 0; w < MAX_OCTAVE; w++) {
-						if (MAX_OCTAVE - 1 - w - rateDivisor >= 0) {
-							sharedSinTable[w][i] = y;
-						}
-					}
-				}
-			}
-			newWaveTable = sharedSinTable;
+			newWaveTable = getSharedSinTable(rateDivisor);
 		} else if (waveForm == WaveForm.HARMONICS) {
 			newWaveTable = new float[MAX_OCTAVE][WAVE_SIZE];
 			int harmonicCount = 0;

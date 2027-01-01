@@ -1630,4 +1630,102 @@ public class BlockSynthesisTest {
 		}
 		lockHolder.join(1000);
 	}
+
+	private static float[][] getOscWaveTable(Oscillator osc) throws Exception {
+		java.lang.reflect.Field f = Oscillator.class.getDeclaredField("newWaveTable");
+		f.setAccessible(true);
+		return (float[][]) f.get(osc);
+	}
+
+	@Test
+	public void testOscillatorSharesWaveTablesAcrossInstancesAndSampleRateTiers() throws Exception {
+		Oscillator oscA = new Oscillator();
+		Oscillator oscB = new Oscillator();
+		MultiOsc multi = new MultiOsc();
+
+		for (Oscillator.WaveForm wf : new Oscillator.WaveForm[] {
+				Oscillator.WaveForm.SQUARE_WAVE,
+				Oscillator.WaveForm.SAWTOOTH_WAVE,
+				Oscillator.WaveForm.PULSE_WAVE,
+				Oscillator.WaveForm.TRIANGLE_WAVE,
+				Oscillator.WaveForm.SINE_WAVE
+		}) {
+			oscA.waveForm = wf;
+			oscB.waveForm = wf;
+			multi.waveForm = wf;
+			oscA.initialize(2, 48000);
+			oscB.initialize(2, 48000);
+			multi.initialize(2, 48000);
+
+			float[][] tA = getOscWaveTable(oscA);
+			float[][] tB = getOscWaveTable(oscB);
+			float[][] tM = getOscWaveTable(multi);
+			assertTrue(wf + " should share table between Oscillator instances", tA == tB);
+			assertTrue(wf + " should share table with MultiOsc", tA == tM);
+		}
+
+		// Verify SAWTOOTH_WAVE and PULSE_WAVE share the same table
+		oscA.waveForm = Oscillator.WaveForm.SAWTOOTH_WAVE;
+		oscA.updateWaveTable();
+		oscB.waveForm = Oscillator.WaveForm.PULSE_WAVE;
+		oscB.updateWaveTable();
+		assertTrue(getOscWaveTable(oscA) == getOscWaveTable(oscB));
+
+		// Verify rateDivisor views reuse underlying octave rows and zero out high octaves
+		oscA.waveForm = Oscillator.WaveForm.SQUARE_WAVE;
+		oscA.initialize(1, 48000); // rateDivisor = 0
+		float[][] sq48 = getOscWaveTable(oscA);
+
+		int[] sampleRates = { 22050, 11025, 8000 };
+		int[] divisors = { 1, 2, 3 };
+		for (int i = 0; i < sampleRates.length; i++) {
+			Oscillator oscLow = new Oscillator();
+			oscLow.waveForm = Oscillator.WaveForm.SQUARE_WAVE;
+			oscLow.initialize(1, sampleRates[i]);
+			float[][] sqLow = getOscWaveTable(oscLow);
+			assertTrue("Row 0 should be reused at sr=" + sampleRates[i], sqLow[0] == sq48[0]);
+			int d = divisors[i];
+			for (int w = 1; w < sqLow.length; w++) {
+				if (w + d < sqLow.length) {
+					assertTrue("Row " + w + " should reuse base row " + (w + d), sqLow[w] == sq48[w + d]);
+				} else {
+					for (float v : sqLow[w]) {
+						assertEquals("High octave row " + w + " must be silent", 0.0f, v, 0.0f);
+					}
+				}
+			}
+		}
+
+		// Verify SINE_WAVE reuses a single sine row and zeroes out out-of-range rows
+		Oscillator sin48 = new Oscillator();
+		sin48.waveForm = Oscillator.WaveForm.SINE_WAVE;
+		sin48.initialize(1, 48000);
+		float[][] sinTable48 = getOscWaveTable(sin48);
+		for (int w = 1; w < sinTable48.length; w++) {
+			assertTrue("All active sine rows should share one array", sinTable48[w] == sinTable48[0]);
+		}
+		Oscillator sin8 = new Oscillator();
+		sin8.waveForm = Oscillator.WaveForm.SINE_WAVE;
+		sin8.initialize(1, 8000); // rateDivisor = 3
+		float[][] sinTable8 = getOscWaveTable(sin8);
+		for (int w = 0; w < 7; w++) {
+			assertTrue(sinTable8[w] == sinTable48[0]);
+		}
+		for (int w = 7; w < sinTable8.length; w++) {
+			for (float v : sinTable8[w]) {
+				assertEquals(0.0f, v, 0.0f);
+			}
+		}
+
+		// Verify HARMONICS remains per-instance
+		Oscillator h1 = new Oscillator();
+		Oscillator h2 = new Oscillator();
+		h1.waveForm = Oscillator.WaveForm.HARMONICS;
+		h2.waveForm = Oscillator.WaveForm.HARMONICS;
+		h1.harmonics = new double[] { 1.0, 0.5 };
+		h2.harmonics = new double[] { 0.5, 1.0 };
+		h1.initialize(1, 48000);
+		h2.initialize(1, 48000);
+		assertFalse(getOscWaveTable(h1) == getOscWaveTable(h2));
+	}
 }
