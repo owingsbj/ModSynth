@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import com.android.billingclient.api.AcknowledgePurchaseParams;
 import com.android.billingclient.api.AcknowledgePurchaseResponseListener;
 import com.android.billingclient.api.BillingClient;
@@ -127,7 +128,25 @@ public class ClientModel {
 	}
 
 	public void setContext(Context context) {
+		if (context == null && this.context != null) {
+			endBillingClient();
+		}
 		this.context = context;
+	}
+
+	public void endBillingClient() {
+		if (billingClient != null) {
+			try {
+				if (billingClientConnected && billingClient.isReady()) {
+					billingClient.endConnection();
+				}
+			} catch (Throwable e) {
+				Log.w("ClientModel", "Exception ending billing client connection", e);
+			}
+			billingClient = null;
+			billingClientConnected = false;
+		}
+		purchaseRequestPending.set(false);
 	}
 
 	public Context getContext() {
@@ -266,13 +285,15 @@ public class ClientModel {
 	static final String SKU_FULL_VERSION = "fullversion";
 
 	BillingClient billingClient;
-	boolean billingClientConnected;
+	volatile boolean billingClientConnected;
+	private final AtomicBoolean purchaseRequestPending = new AtomicBoolean(false);
 
 	public void buyFullVersion(Activity activity) {
 		try {
-	//		if (billingClient == null) {
+			if (billingClient == null) {
 				Log.d("ClientModel", "initializing billing client");
-				billingClient = BillingClient.newBuilder(this.context).setListener(new PurchasesUpdatedListener() {
+				Context appContext = (this.context != null) ? this.context.getApplicationContext() : activity.getApplicationContext();
+				billingClient = BillingClient.newBuilder(appContext).setListener(new PurchasesUpdatedListener() {
 					public void onPurchasesUpdated(final BillingResult billingResult, final List<Purchase> purchases) {
 						Log.d("ClientModel", ">> onPurchasesUpdated");
 						if (billingResult.getResponseCode() == BillingResponseCode.OK  && purchases != null && purchases.size() >= 1) {
@@ -318,27 +339,54 @@ public class ClientModel {
 				}).enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
 						.enableAutoServiceReconnection()
 						.build();
-	//		}
-//			if (!billingClientConnected) {
+			}
+			if (!billingClientConnected || !billingClient.isReady()) {
+				if (!purchaseRequestPending.compareAndSet(false, true)) {
+					Log.d("ClientModel", "already connecting to google play billing");
+					return;
+				}
 				Log.d("ClientModel", "connecting to google play billing");
 				billingClient.startConnection(new BillingClientStateListener() {
-					public void onBillingSetupFinished(BillingResult arg0) {
-						billingClientConnected = true;
-						queryProductDetails(activity);
+					public void onBillingSetupFinished(@NonNull BillingResult billingResult) {
+						if (billingResult.getResponseCode() == BillingResponseCode.OK) {
+							billingClientConnected = true;
+							if (purchaseRequestPending.compareAndSet(true, false)) {
+								queryProductDetails(activity);
+							}
+						} else {
+							billingClientConnected = false;
+							Log.d("ClientModel", "Billing setup failed: " + billingResult.getResponseCode() + " " + billingResult.getDebugMessage());
+							if (purchaseRequestPending.compareAndSet(true, false)) {
+								endBillingClient();
+								showPurchaseFailedDialog(activity, billingResult.getDebugMessage());
+							}
+						}
 					}
 					public void onBillingServiceDisconnected() {
 						billingClientConnected = false;
 					}
 				});
-//			} else {
-//				querySkuDetails();
-//			}
+			} else {
+				queryProductDetails(activity);
+			}
 		} catch (Exception e) {
 			e.printStackTrace();
-			if (context != null) {
-				new MessageDialog(context, "Purchase Failed", "There was an error launching Google Play for purchasing.  Please make sure Google Play is installed and working.", null).show();
-			}
+			purchaseRequestPending.set(false);
+			showPurchaseFailedDialog(activity, null);
 		}
+	}
+
+	private void showPurchaseFailedDialog(final Activity activity, final String message) {
+		final String displayMessage = (message != null && !message.trim().isEmpty())
+				? message
+				: "There was an error launching Google Play for purchasing.  Please make sure Google Play is installed and working.";
+		activity.runOnUiThread(new Runnable() {
+			public void run() {
+				if (context != null && !activity.isFinishing() && !activity.isDestroyed()) {
+					new MessageDialog(context, "Purchase Failed", displayMessage, null).show();
+				}
+			}
+		});
 	}
 
 	public void restartApp() {
@@ -358,6 +406,9 @@ public class ClientModel {
 	}
 
 	private void queryProductDetails(Activity activity) {
+		if (billingClient == null) {
+			return;
+		}
 		Log.d("ClientModel", "querying sku details");
 		List<QueryProductDetailsParams.Product> productList = new ArrayList<QueryProductDetailsParams.Product>();
 		productList.add(
@@ -384,13 +435,7 @@ public class ClientModel {
 					});
 				} else {
 					Log.d("ClientModel", "Purchase Failed: " + billingResult.getDebugMessage());
-					activity.runOnUiThread(new Runnable() {
-						public void run() {
-							if (context != null) {
-								new MessageDialog(context, "Purchase Failed", billingResult.getDebugMessage(), null).show();
-							}
-						}
-					});
+					showPurchaseFailedDialog(activity, billingResult.getDebugMessage());
 				}
 			}
 		});
@@ -410,13 +455,7 @@ public class ClientModel {
 			billingClient.launchBillingFlow(activity, billingFlowParams);
 		} catch (Exception e) {
 			e.printStackTrace();
-			activity.runOnUiThread(new Runnable() {
-				public void run() {
-					if (context != null) {
-						new MessageDialog(context, "Purchase Failed", "There was an error launching Google Play for purchasing.  Please make sure Google Play is installed and working.", null).show();
-					}
-				}
-			});
+			showPurchaseFailedDialog(activity, null);
 		}
 	}
 
