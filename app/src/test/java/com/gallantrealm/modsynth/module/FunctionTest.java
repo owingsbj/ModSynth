@@ -243,6 +243,26 @@ public class FunctionTest {
 	}
 
 	@Test
+	public void testModAndFract() throws Exception {
+		Function fn = new Function();
+		fn.x = 2.75;
+		fn.y = -0.25;
+
+		assertEquals(0.75, fn.parse("fract(2.75)").evaluate(), DELTA);
+		assertEquals(0.0, fn.parse("fract(3.0)").evaluate(), DELTA);
+		assertEquals(0.75, fn.parse("fract(-0.25)").evaluate(), DELTA);
+		assertEquals(0.75, fn.parse("FRACT(x)").evaluate(), DELTA);
+		assertEquals(0.75, fn.parse("fract(y)").evaluate(), DELTA);
+
+		assertEquals(2.0, fn.parse("mod(5, 3)").evaluate(), DELTA);
+		assertEquals(2.0, fn.parse("mod(-1, 3)").evaluate(), DELTA);
+		assertEquals(0.0, fn.parse("mod(6, 3)").evaluate(), DELTA);
+		assertEquals(0.75, fn.parse("mod(y, 1)").evaluate(), DELTA);
+		assertEquals(-1.0, fn.parse("mod(5, -3)").evaluate(), DELTA);
+		assertEquals(-2.0, fn.parse("MOD(-5, -3)").evaluate(), DELTA);
+	}
+
+	@Test
 	public void testInvalidArgumentCountsThrow() {
 		Function fn = new Function();
 		String[] invalidExpressions = {
@@ -255,6 +275,9 @@ public class FunctionTest {
 			"pow()",
 			"pow(2)",
 			"pow(2, 3, 4)",
+			"mod()",
+			"mod(1)",
+			"mod(1, 2, 3)",
 			"exp()",
 			"exp(1, 2)",
 			"log()",
@@ -265,6 +288,8 @@ public class FunctionTest {
 			"floor(1, 2)",
 			"ceil()",
 			"ceil(1, 2)",
+			"fract()",
+			"fract(1, 2)",
 			"tan()",
 			"tan(1, 2)",
 			"asin()",
