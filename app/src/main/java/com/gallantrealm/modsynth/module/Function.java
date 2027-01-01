@@ -7,7 +7,7 @@ import java.util.Locale;
 public class Function extends Module {
 	private static final long serialVersionUID = 1L;
 
-	public String expressionString;
+	public String expressionString = "";
 	public double a, b, c;
 	transient double m, n, x, y, z, u, v;
 	public CC aCC, bCC, cCC;
@@ -212,7 +212,7 @@ public class Function extends Module {
 	private static final double INV_TWO_PI = 1.0 / TWO_PI;
 
 	public enum Func {
-		sin(1), cos(1), tan(1), asin(1), acos(1), atan(1), sqrt(1), abs(1), round(1), signum(1), exp(1), log(1), log10(1), min(2), max(2), pow(2), atan2(2);
+		sin(1), cos(1), tan(1), asin(1), acos(1), atan(1), sinh(1), cosh(1), tanh(1), asinh(1), acosh(1), atanh(1), sqrt(1), abs(1), round(1), signum(1), exp(1), log(1), log10(1), min(2), max(2), pow(2), atan2(2);
 
 		public final int argCount;
 
@@ -237,6 +237,21 @@ public class Function extends Module {
 				return Math.acos(args[0].evaluate()) * INV_TWO_PI;
 			} else if (func == Func.atan) {
 				return Math.atan(args[0].evaluate()) * INV_TWO_PI;
+			} else if (func == Func.sinh) {
+				return Math.sinh(args[0].evaluate());
+			} else if (func == Func.cosh) {
+				return Math.cosh(args[0].evaluate());
+			} else if (func == Func.tanh) {
+				return Math.tanh(args[0].evaluate());
+			} else if (func == Func.asinh) {
+				double v = args[0].evaluate();
+				return Math.copySign(Math.log(Math.abs(v) + Math.sqrt(v * v + 1.0)), v);
+			} else if (func == Func.acosh) {
+				double v = args[0].evaluate();
+				return Math.log(v + Math.sqrt(v * v - 1.0));
+			} else if (func == Func.atanh) {
+				double v = args[0].evaluate();
+				return 0.5 * Math.log((1.0 + v) / (1.0 - v));
 			} else if (func == Func.sqrt) {
 				return Math.sqrt(args[0].evaluate());
 			} else if (func == Func.abs) {

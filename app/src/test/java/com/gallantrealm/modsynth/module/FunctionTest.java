@@ -195,6 +195,37 @@ public class FunctionTest {
 	}
 
 	@Test
+	public void testHyperbolicFunctions() throws Exception {
+		Function fn = new Function();
+		fn.x = 0.5;
+		fn.a = 3.0;
+
+		assertEquals(0.0, fn.parse("sinh(0)").evaluate(), DELTA);
+		assertEquals(Math.sinh(1.5), fn.parse("sinh(1.5)").evaluate(), DELTA);
+		assertEquals(Math.sinh(-2.0), fn.parse("SINH(-2)").evaluate(), DELTA);
+
+		assertEquals(1.0, fn.parse("cosh(0)").evaluate(), DELTA);
+		assertEquals(Math.cosh(1.5), fn.parse("cosh(1.5)").evaluate(), DELTA);
+		assertEquals(Math.cosh(-2.0), fn.parse("COSH(-2)").evaluate(), DELTA);
+
+		assertEquals(0.0, fn.parse("tanh(0)").evaluate(), DELTA);
+		assertEquals(Math.tanh(1.0), fn.parse("tanh(1)").evaluate(), DELTA);
+		assertEquals(Math.tanh(-1.0), fn.parse("tanh(-1)").evaluate(), DELTA);
+		assertEquals(Math.tanh(1.5), fn.parse("TANH(x * a)").evaluate(), DELTA);
+
+		assertEquals(0.0, fn.parse("asinh(0)").evaluate(), DELTA);
+		assertEquals(2.5, fn.parse("asinh(sinh(2.5))").evaluate(), DELTA);
+		assertEquals(-2.5, fn.parse("asinh(sinh(-2.5))").evaluate(), DELTA);
+
+		assertEquals(0.0, fn.parse("acosh(1)").evaluate(), DELTA);
+		assertEquals(2.5, fn.parse("acosh(cosh(2.5))").evaluate(), DELTA);
+
+		assertEquals(0.0, fn.parse("atanh(0)").evaluate(), DELTA);
+		assertEquals(0.75, fn.parse("atanh(tanh(0.75))").evaluate(), DELTA);
+		assertEquals(-0.75, fn.parse("atanh(tanh(-0.75))").evaluate(), DELTA);
+	}
+
+	@Test
 	public void testInvalidArgumentCountsThrow() {
 		Function fn = new Function();
 		String[] invalidExpressions = {
@@ -221,6 +252,18 @@ public class FunctionTest {
 			"acos(1, 2)",
 			"atan()",
 			"atan(1, 2)",
+			"sinh()",
+			"sinh(1, 2)",
+			"cosh()",
+			"cosh(1, 2)",
+			"tanh()",
+			"tanh(1, 2)",
+			"asinh()",
+			"asinh(1, 2)",
+			"acosh()",
+			"acosh(1, 2)",
+			"atanh()",
+			"atanh(1, 2)",
 			"atan2()",
 			"atan2(1)",
 			"atan2(1, 2, 3)",
