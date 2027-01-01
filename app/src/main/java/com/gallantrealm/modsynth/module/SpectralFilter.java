@@ -1,5 +1,7 @@
 package com.gallantrealm.modsynth.module;
 
+import java.util.Arrays;
+
 import com.gallantrealm.modsynth.Instrument;
 import com.gallantrealm.modsynth.PentaBandpassFilter;
 
@@ -23,6 +25,11 @@ public class SpectralFilter extends Module {
 	private transient PentaBandpassFilter[][] filter;
 	private transient double[][] smoothLevels;
 	private transient int[] step, lastStep, subStep;
+	private transient float[] lastPitch;
+	private transient float[] lastSpread;
+	private transient double[] lastResonance;
+	private transient float cachedRatioSpread;
+	private transient double cachedBandRatio;
 
 	@Override
 	public int getInputCount() {
@@ -94,30 +101,57 @@ public class SpectralFilter extends Module {
 		step = new int[voices];
 		lastStep = new int[voices];
 		subStep = new int[voices];
+		lastPitch = new float[voices];
+		lastSpread = new float[voices];
+		lastResonance = new double[voices];
+		Arrays.fill(lastPitch, Float.NaN);
+		Arrays.fill(lastSpread, Float.NaN);
+		Arrays.fill(lastResonance, Double.NaN);
+		cachedRatioSpread = Float.NaN;
 		setupFilters(voices);
 	}
-	
-	private transient float fspread;
 
 	@Override
 	public void doEnvelope(int voice) {
-		fspread = (float)spread;
-		float f1, f2, f3, f4, f5;
-		for (int b = 0; b < BAND_GROUPS; b++) {
-			if (input2 != null) {
-				f1 = Math.max(1, Math.min(10000, pitchToFrequency(input2.value[voice] + ((5 * b) * fspread / BANDS))));
-				f2 = Math.max(1, Math.min(10000, pitchToFrequency(input2.value[voice] + ((5 * b + 1) * fspread / BANDS))));
-				f3 = Math.max(1, Math.min(10000, pitchToFrequency(input2.value[voice] + ((5 * b + 2) * fspread / BANDS))));
-				f4 = Math.max(1, Math.min(10000, pitchToFrequency(input2.value[voice] + ((5 * b + 3) * fspread / BANDS))));
-				f5 = Math.max(1, Math.min(10000, pitchToFrequency(input2.value[voice] + ((5 * b + 4) * fspread / BANDS))));
+		float currentSpread = (float) spread;
+		double currentResonance = resonance;
+		float pitch = (input2 != null) ? input2.value[voice] : 0.0f;
+
+		if (pitch != lastPitch[voice] || currentSpread != lastSpread[voice] || currentResonance != lastResonance[voice]) {
+			if (voice > 0 && pitch == lastPitch[0] && currentSpread == lastSpread[0] && currentResonance == lastResonance[0]) {
+				for (int b = 0; b < BAND_GROUPS; b++) {
+					filter[voice][b].copyCoefficientsFrom(filter[0][b]);
+				}
 			} else {
-				f1 = Math.max(1, Math.min(10000, pitchToFrequency((5 * b) * fspread / BANDS)));
-				f2 = Math.max(1, Math.min(10000, pitchToFrequency((5 * b + 1) * fspread / BANDS)));
-				f3 = Math.max(1, Math.min(10000, pitchToFrequency((5 * b + 2) * fspread / BANDS)));
-				f4 = Math.max(1, Math.min(10000, pitchToFrequency((5 * b + 3) * fspread / BANDS)));
-				f5 = Math.max(1, Math.min(10000, pitchToFrequency((5 * b + 4) * fspread / BANDS)));
+				if (currentSpread != cachedRatioSpread) {
+					cachedRatioSpread = currentSpread;
+					cachedBandRatio = Math.pow(2.0, (double) currentSpread * NOTES_PER_VOLT / (12.0 * BANDS));
+				}
+				double ratio = cachedBandRatio;
+				double maxFreq = Math.min(10000.0, sampleRate * 0.49);
+				double f = pitchToFrequency(pitch);
+				double q = currentResonance * 10 * BANDS;
+				boolean qChanged = (currentResonance != lastResonance[voice]);
+				for (int b = 0; b < BAND_GROUPS; b++) {
+					double f1 = Math.max(1.0, Math.min(maxFreq, f));
+					f *= ratio;
+					double f2 = Math.max(1.0, Math.min(maxFreq, f));
+					f *= ratio;
+					double f3 = Math.max(1.0, Math.min(maxFreq, f));
+					f *= ratio;
+					double f4 = Math.max(1.0, Math.min(maxFreq, f));
+					f *= ratio;
+					double f5 = Math.max(1.0, Math.min(maxFreq, f));
+					f *= ratio;
+					if (qChanged) {
+						filter[voice][b].setQ(q);
+					}
+					filter[voice][b].setFrequencies(f1, f2, f3, f4, f5);
+				}
 			}
-			filter[voice][b].setFrequencies(f1, f2, f3, f4, f5);
+			lastPitch[voice] = pitch;
+			lastSpread[voice] = currentSpread;
+			lastResonance[voice] = currentResonance;
 		}
 		step[voice] = 0;
 		if (mod1 != null) {
