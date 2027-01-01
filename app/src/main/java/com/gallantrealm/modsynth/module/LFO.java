@@ -204,7 +204,7 @@ public class LFO extends Module {
 				fp_phase = new_phase;
 				newValue = (float) (waveTable[(new_phase >> 16) & WAVE_MASK]);
 				if (newValue >= 0 && output1.value[0] < (positive ? 1.0 : 0.0)) {
-					randomizer = random * (Math.random() - 0.5);
+					randomizer = random * (nextRandomFloat() - 0.5f);
 				}
 				newValue = newValue + (positive ? 1.0f : 0.0f);
 			}
@@ -253,7 +253,7 @@ public class LFO extends Module {
 					phase += (int) ((1.0 + rand) * freq);
 					float val = (float) wt[(phase >> 16) & WAVE_MASK];
 					if (val >= 0.0f && prevOut0 < posThreshold) {
-						rand = random * (Math.random() - 0.5);
+						rand = random * (nextRandomFloat() - 0.5f);
 					}
 					val += posOffset;
 					prevOut0 = hasFadeIn ? (val * (float) fade0) : val;
@@ -309,7 +309,7 @@ public class LFO extends Module {
 				phase += (int) ((1.0 + rand) * freq);
 				newValue = (float) wt[(phase >> 16) & WAVE_MASK];
 				if (newValue >= 0.0f && prevOut0 < posThreshold) {
-					rand = random * (Math.random() - 0.5);
+					rand = random * (nextRandomFloat() - 0.5f);
 				}
 				newValue += posOffset;
 			} else {

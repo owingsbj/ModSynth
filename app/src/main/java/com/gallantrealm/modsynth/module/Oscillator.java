@@ -423,7 +423,7 @@ public class Oscillator extends Module {
 					output1.value[voice] = (1.0f - weight) * newValue + weight * newValue2;
 				}
 				if (noise > 0.0 && newValue >= 0 && output1.value[voice] < 0) {
-					randomizer[voice] = (float) noise * ((float) FastMath.random() - 0.5f);
+					randomizer[voice] = (float) noise * (nextRandomFloat() - 0.5f);
 				}
 			}
 		} else {
@@ -436,7 +436,7 @@ public class Oscillator extends Module {
 						int offset = (int) (smoothModulation * mod1.value[voice] * 32767.0);
 						float newValue = newWaveTable[w][((new_phase >> 16) + offset) & WAVE_MASK];
 						if (newValue >= 0 && output1.value[voice] < 0) {
-							randomizer[voice] = (float) noise * ((float) FastMath.random() - 0.5f);
+							randomizer[voice] = (float) noise * (nextRandomFloat() - 0.5f);
 						}
 						output1.value[voice] = newValue;
 					}
@@ -447,7 +447,7 @@ public class Oscillator extends Module {
 						int w = waveOctave[voice];
 						float newValue = newWaveTable[w][(new_phase >> 16) & WAVE_MASK];
 						if (newValue >= 0 && output1.value[voice] < 0) {
-							randomizer[voice] = (float) noise * ((float) FastMath.random() - 0.5f);
+							randomizer[voice] = (float) noise * (nextRandomFloat() - 0.5f);
 						}
 						output1.value[voice] = newValue;
 					}
@@ -538,7 +538,7 @@ public class Oscillator extends Module {
 					}
 					out[s] = outVal;
 					if (hasNoise && newValue >= 0.0f && outVal < 0.0f) {
-						rand = fNoise * (FastMath.random() - 0.5f);
+						rand = fNoise * (nextRandomFloat() - 0.5f);
 					}
 				}
 				fp_phase1[voice] = phase;
@@ -576,7 +576,7 @@ public class Oscillator extends Module {
 					}
 					float newValue = t1[idx & WAVE_MASK];
 					if (newValue >= 0.0f && prevOut < 0.0f) {
-						rand = fNoise * (FastMath.random() - 0.5f);
+						rand = fNoise * (nextRandomFloat() - 0.5f);
 					}
 					prevOut = newValue;
 					out[s] = newValue;

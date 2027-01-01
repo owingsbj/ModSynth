@@ -231,8 +231,29 @@ public abstract class Module implements Serializable {
 		return (sampleRate > 0) ? Math.max(1, sampleRate / Instrument.ENVELOPE_RATE) : 1;
 	}
 
+	private static final float INV_2_24 = 1.0f / (1 << 24);
+	protected transient int rngState;
+
+	protected final void seedRandom() {
+		int seed = System.identityHashCode(this) ^ (int) System.nanoTime();
+		rngState = (seed != 0) ? seed : 0x6D2B79F5;
+	}
+
+	protected final float nextRandomFloat() {
+		int x = rngState;
+		if (x == 0) {
+			x = 0x6D2B79F5;
+		}
+		x ^= x << 13;
+		x ^= x >>> 17;
+		x ^= x << 5;
+		rngState = x;
+		return (x >>> 8) * INV_2_24;
+	}
+
 	public void initialize(int voices, int sampleRate) {
 		this.sampleRate = sampleRate;
+		seedRandom();
 		if (!modLinks) {
 			mod1 = input2;
 			mod2 = input4;

@@ -148,7 +148,7 @@ public class Sequencer extends Module {
 
 				// move to the next note
 				if (random) { // random
-					step = (int) (Math.random() * activeSteps);
+					step = (int) (nextRandomFloat() * activeSteps);
 				} else {
 					step += 1;
 				}

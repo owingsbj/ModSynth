@@ -1806,4 +1806,197 @@ public class BlockSynthesisTest {
 		BiQuadraticFilter notch = new BiQuadraticFilter(BiQuadraticFilter.Type.NOTCH, 1000.0, 48000.0, 2.0);
 		assertEquals("Notch center power gain should be 0.0", 0.0, notch.result(1000.0), 1e-6);
 	}
+
+	@Test
+	public void testOscillatorAndLFOLockFreePrngMatchesBetweenPerSampleAndBlock() throws Exception {
+		java.lang.reflect.Field fRng = Module.class.getDeclaredField("rngState");
+		fRng.setAccessible(true);
+
+		// 1. Oscillator (SAWTOOTH and PULSE) with noise > 0 match per-sample and block given identical seed
+		for (Oscillator.WaveForm wf : new Oscillator.WaveForm[] {
+				Oscillator.WaveForm.SAWTOOTH_WAVE,
+				Oscillator.WaveForm.PULSE_WAVE
+		}) {
+			Oscillator legacy = new Oscillator();
+			Oscillator block = new Oscillator();
+			legacy.waveForm = wf;
+			block.waveForm = wf;
+			legacy.noise = 0.4;
+			block.noise = 0.4;
+			legacy.octave = 2;
+			block.octave = 2;
+			legacy.pitch = 6; // fractional octave so PULSE_WAVE blends t1/t2 and exercises noise branch
+			block.pitch = 6;
+			legacy.initialize(2, SAMPLE_RATE);
+			block.initialize(2, SAMPLE_RATE);
+			// Even starting from seed 0 must self-recover to a non-zero sequence
+			fRng.setInt(legacy, 0);
+			fRng.setInt(block, 0);
+
+			for (int b = 0; b < 20; b++) {
+				for (int v = 0; v < 2; v++) {
+					legacy.doEnvelope(v);
+					block.doEnvelope(v);
+				}
+				float[][] expected = new float[2][48];
+				for (int s = 0; s < 48; s++) {
+					legacy.doSynthesis(0, 1);
+					expected[0][s] = legacy.output1.value[0];
+					expected[1][s] = legacy.output1.value[1];
+				}
+				block.doSynthesisBlock(0, 1, 48);
+				assertAudioMatches("Osc " + wf + " noise b=" + b + " v0", expected[0], block.output1.block[0], DELTA);
+				assertAudioMatches("Osc " + wf + " noise b=" + b + " v1", expected[1], block.output1.block[1], DELTA);
+			}
+			if (wf == Oscillator.WaveForm.SAWTOOTH_WAVE) {
+				assertTrue("Oscillator RNG state should advance", fRng.getInt(block) != 0);
+			}
+		}
+
+		// 2. LFO with random > 0 matches per-sample and block given identical seed (free-running and triggered)
+		for (boolean triggered : new boolean[] { false, true }) {
+			LFO legacy = new LFO();
+			LFO block = new LFO();
+			legacy.waveForm = LFO.WaveForm.SAWTOOTH_WAVE;
+			block.waveForm = LFO.WaveForm.SAWTOOTH_WAVE;
+			legacy.frequency = 120.0;
+			block.frequency = 120.0;
+			legacy.random = 0.5;
+			block.random = 0.5;
+			legacy.initialize(2, SAMPLE_RATE);
+			block.initialize(2, SAMPLE_RATE);
+			fRng.setInt(legacy, 0x12345678);
+			fRng.setInt(block, 0x12345678);
+
+			Module.Link trig = new Module.Link(legacy, 1);
+			trig.initializeBuffers(2, 48);
+			if (triggered) {
+				legacy.input1 = trig;
+				block.input1 = trig;
+			}
+
+			for (int b = 0; b < 30; b++) {
+				for (int v = 0; v < 2; v++) {
+					legacy.doEnvelope(v);
+					block.doEnvelope(v);
+				}
+				if (triggered) {
+					trig.voiceSilent[0] = false;
+					trig.voiceSilent[1] = false;
+					for (int s = 0; s < 48; s++) {
+						float tv = (b % 10 == 0 && s == 5) ? 1.0f : 0.0f;
+						trig.block[0][s] = tv;
+						trig.block[1][s] = tv;
+					}
+				}
+				float[][] expected = new float[2][48];
+				for (int s = 0; s < 48; s++) {
+					if (triggered) {
+						trig.value[0] = trig.block[0][s];
+						trig.value[1] = trig.block[1][s];
+					}
+					legacy.doSynthesis(0, 1);
+					expected[0][s] = legacy.output1.value[0];
+					expected[1][s] = legacy.output1.value[1];
+				}
+				block.doSynthesisBlock(0, 1, 48);
+				assertAudioMatches("LFO random trig=" + triggered + " b=" + b + " v0", expected[0], block.output1.block[0], DELTA);
+				assertAudioMatches("LFO random trig=" + triggered + " b=" + b + " v1", expected[1], block.output1.block[1], DELTA);
+			}
+			assertTrue("LFO RNG state should advance", fRng.getInt(block) != 0x12345678);
+		}
+	}
+
+	@Test
+	public void testSequencerAndMelodyUseDeterministicModulePrng() throws Exception {
+		java.lang.reflect.Field fRng = Module.class.getDeclaredField("rngState");
+		fRng.setAccessible(true);
+
+		// 1. Sequencer random mode produces identical in-range sequences for identical seeds
+		Sequencer seqA = new Sequencer();
+		Sequencer seqB = new Sequencer();
+		seqA.random = true;
+		seqB.random = true;
+		seqA.activeSteps = 8;
+		seqB.activeSteps = 8;
+		seqA.voices = 1;
+		seqB.voices = 1;
+		seqA.initialize(1, SAMPLE_RATE);
+		seqB.initialize(1, SAMPLE_RATE);
+		fRng.setInt(seqA, 0x2468ACE1);
+		fRng.setInt(seqB, 0x2468ACE1);
+
+		Module.Link clkA = new Module.Link(seqA, 1);
+		Module.Link clkB = new Module.Link(seqB, 1);
+		clkA.initializeBuffers(1, 48);
+		clkB.initializeBuffers(1, 48);
+		seqA.mod1 = clkA;
+		seqB.mod1 = clkB;
+
+		boolean sawDifferentSteps = false;
+		int firstStep = -1;
+		for (int i = 0; i < 20; i++) {
+			clkA.value[0] = 1.0f;
+			clkB.value[0] = 1.0f;
+			seqA.doEnvelope(0);
+			seqB.doEnvelope(0);
+			assertEquals(seqA.currentStep, seqB.currentStep);
+			assertTrue(seqA.currentStep >= 0 && seqA.currentStep < 8);
+			if (i == 0) {
+				firstStep = seqA.currentStep;
+			} else if (seqA.currentStep != firstStep) {
+				sawDifferentSteps = true;
+			}
+			clkA.value[0] = 0.0f;
+			clkB.value[0] = 0.0f;
+			seqA.doEnvelope(0);
+			seqB.doEnvelope(0);
+		}
+		assertTrue("Sequencer random mode should vary steps", sawDifferentSteps);
+		assertTrue("Sequencer RNG state should advance", fRng.getInt(seqA) != 0x2468ACE1);
+
+		// 2. Melody random mode produces identical in-range beats for identical seeds
+		Melody melA = new Melody();
+		Melody melB = new Melody();
+		for (Melody m : new Melody[] { melA, melB }) {
+			m.random = true;
+			m.voices = 1;
+			Note note = new Note();
+			note.start = 0;
+			note.duration = 8;
+			note.pitch = 12;
+			note.velocity = 0.8f;
+			m.notes.add(note);
+			m.initialize(1, SAMPLE_RATE);
+			fRng.setInt(m, 0x13579BDF);
+		}
+		Module.Link mClkA = new Module.Link(melA, 1);
+		Module.Link mClkB = new Module.Link(melB, 1);
+		mClkA.initializeBuffers(1, 48);
+		mClkB.initializeBuffers(1, 48);
+		melA.mod1 = mClkA;
+		melB.mod1 = mClkB;
+
+		boolean sawDifferentBeats = false;
+		int firstBeat = -1;
+		for (int i = 0; i < 20; i++) {
+			mClkA.value[0] = 1.0f;
+			mClkB.value[0] = 1.0f;
+			melA.doEnvelope(0);
+			melB.doEnvelope(0);
+			assertEquals(melA.currentBeat, melB.currentBeat);
+			assertTrue(melA.currentBeat >= 0 && melA.currentBeat < 8);
+			if (i == 0) {
+				firstBeat = melA.currentBeat;
+			} else if (melA.currentBeat != firstBeat) {
+				sawDifferentBeats = true;
+			}
+			mClkA.value[0] = 0.0f;
+			mClkB.value[0] = 0.0f;
+			melA.doEnvelope(0);
+			melB.doEnvelope(0);
+		}
+		assertTrue("Melody random mode should vary beats", sawDifferentBeats);
+		assertTrue("Melody RNG state should advance", fRng.getInt(melA) != 0x13579BDF);
+	}
 }

@@ -157,7 +157,7 @@ public class Melody extends Module {
 
 			// move to the next step
 			if (random) { // random
-				step = (int) (Math.random() * maxDuration);
+				step = (int) (nextRandomFloat() * maxDuration);
 			} else {
 				step += 1;
 				if (looping || input2 == null) {
