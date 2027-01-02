@@ -47,6 +47,8 @@ public class Crusher extends Module {
 	public void initialize(int voices, int sampleRate) {
 		super.initialize(voices, sampleRate);
 		rateCount = new float[voices];
+		flevel = (float) level;
+		fmodulation = (float) modulation;
 		if (levelCC == null) {
 			levelCC = new CC();
 		}
@@ -58,18 +60,14 @@ public class Crusher extends Module {
 		}
 	}
 
-	@Override
-	public boolean doesEnvelope() {
-		return false;
-	}
-	
-	private transient float frate, flevel, fmodulation;
+	private transient float flevel, fmodulation;
 
 	@Override
 	public void doEnvelope(int voice) {
-		frate = (float)rate;
-		flevel = (float)level;
-		fmodulation = (float)modulation;
+		if (voice == 0) {
+			flevel = (float) level;
+			fmodulation = (float) modulation;
+		}
 	}
 
 	@Override

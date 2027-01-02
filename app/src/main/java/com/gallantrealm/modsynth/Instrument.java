@@ -35,16 +35,18 @@ public class Instrument extends AbstractInstrument {
 	public Module selectedModule;
 
 	// --- Transient fields
-	public transient boolean initialized;
+	public transient volatile boolean initialized;
 	public transient volatile boolean editing;
 	public transient boolean dirty;
 	public transient Keyboard keyboardModule;
 	public transient boolean scopeShowing;
 	transient Module[] synthesisModules;
-	transient Module[] envelopeModules;
+	transient volatile Module[] envelopeModules;
+	transient Module[] meterModules;
 	transient Link[] envelopeOnlyLinks;
 	transient Link[] synthesisOutputLinks;
 	transient Link[] meterLinks;
+	transient int envelopeModuleCount;
 	transient int synthesisModuleCount;
 	transient int moduleCount;
 	transient int blockSize = 1;
@@ -257,12 +259,16 @@ public class Instrument extends AbstractInstrument {
 
 			this.keyboardModule = getKeyboardModule();
 			moduleCount = modules.size();
-			envelopeModules = new Module[moduleCount];
+			meterModules = new Module[moduleCount];
 			meterLinks = new Link[moduleCount];
+			int newEnvelopeModuleCount = 0;
 			synthesisModuleCount = 0;
 			int envOnlyLinkCount = 0;
 			int synthOutLinkCount = 0;
 			for (Module m : modules) {
+				if (m.doesEnvelope()) {
+					newEnvelopeModuleCount += 1;
+				}
 				if (m.doesSynthesis()) {
 					synthesisModuleCount += 1;
 					synthOutLinkCount += m.getOutputCount();
@@ -270,21 +276,27 @@ public class Instrument extends AbstractInstrument {
 					envOnlyLinkCount += m.getOutputCount();
 				}
 			}
+			Module[] newEnvelopeModules = new Module[newEnvelopeModuleCount];
 			synthesisModules = new Module[synthesisModuleCount];
 			envelopeOnlyLinks = new Link[envOnlyLinkCount];
 			synthesisOutputLinks = new Link[synthOutLinkCount];
 			int mod = 0;
+			int emod = 0;
 			int smod = 0;
 			int eLinkIdx = 0;
 			int sLinkIdx = 0;
 			for (Module m : modules) {
-				envelopeModules[mod] = m;
+				meterModules[mod] = m;
 				Link meter = m.getOutput(m.getOutputCount() - 1);
 				if (meter == null) {
 					meter = m.getInput(0);
 				}
 				meterLinks[mod] = meter;
 				mod += 1;
+				if (m.doesEnvelope()) {
+					newEnvelopeModules[emod] = m;
+					emod += 1;
+				}
 				if (m.doesSynthesis()) {
 					synthesisModules[smod] = m;
 					smod += 1;
@@ -303,6 +315,8 @@ public class Instrument extends AbstractInstrument {
 					}
 				}
 			}
+			envelopeModules = newEnvelopeModules;
+			envelopeModuleCount = newEnvelopeModuleCount;
 			if (eLinkIdx < envelopeOnlyLinks.length) {
 				Link[] trimmed = new Link[eLinkIdx];
 				System.arraycopy(envelopeOnlyLinks, 0, trimmed, 0, eLinkIdx);
@@ -414,11 +428,14 @@ public class Instrument extends AbstractInstrument {
 	}
 
 	public void doEnvelopes() {
-		if (initialized) {
-			int moduleCount = modules.size();
+		if (initialized && !editing) {
+			Module[] envMods = this.envelopeModules;
+			if (envMods == null) {
+				return;
+			}
 			int voices = this.voiceCount;
-			for (int m = 0; m < moduleCount; m++) {
-				Module module = modules.get(m);
+			for (int m = 0; m < envMods.length; m++) {
+				Module module = envMods[m];
 				for (int voice = 0; voice < voices; voice++) {
 					module.doEnvelope(voice);
 				}
@@ -526,12 +543,17 @@ public class Instrument extends AbstractInstrument {
 		t += frames;
 		if (t >= SAMPLERATE_DIV_ENVELOPERATE) {
 			t = 0;
-			for (int m = 0; m < moduleCount; m++) {
+			for (int m = 0; m < envelopeModuleCount; m++) {
 				Module module = envelopeModules[m];
-				Link link = meterLinks[m];
 				for (int voice = 0; voice < voices; voice++) {
 					module.doEnvelope(voice);
-					if (link != null && link.value != null) {
+				}
+			}
+			for (int m = 0; m < moduleCount; m++) {
+				Link link = meterLinks[m];
+				if (link != null && link.value != null) {
+					Module module = meterModules[m];
+					for (int voice = 0; voice < voices; voice++) {
 						float val = link.value[voice];
 						if (val > module.max) {
 							module.max = val;

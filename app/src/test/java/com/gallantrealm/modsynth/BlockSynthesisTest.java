@@ -33,6 +33,8 @@ import java.io.FileInputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -64,7 +66,7 @@ public class BlockSynthesisTest {
 			out[2 * i + 1] = inst.outputModule.fright;
 			if (t >= envDiv) {
 				t = 0;
-				for (int m = 0; m < inst.moduleCount; m++) {
+				for (int m = 0; m < inst.envelopeModuleCount; m++) {
 					Module module = inst.envelopeModules[m];
 					for (int voice = 0; voice < voices; voice++) {
 						module.doEnvelope(voice);
@@ -1998,5 +2000,253 @@ public class BlockSynthesisTest {
 		}
 		assertTrue("Melody random mode should vary beats", sawDifferentBeats);
 		assertTrue("Melody RNG state should advance", fRng.getInt(melA) != 0x13579BDF);
+	}
+
+	@Test
+	public void testDoesEnvelopeFilteringCrusherAndMetering() {
+		Instrument inst = new Instrument();
+
+		LFO gateLfo = new LFO();
+		gateLfo.frequency = 100.0;
+		gateLfo.waveForm = LFO.WaveForm.SQUARE_WAVE;
+
+		Oscillator osc = new Oscillator();
+		osc.waveForm = Oscillator.WaveForm.SINE_WAVE;
+		osc.octave = 4;
+
+		Crusher crusher = new Crusher();
+		crusher.level = 0.0;
+		crusher.rate = 0.0;
+		crusher.modulation = 0.0;
+		crusher.input1 = osc.output1;
+
+		SampleHold sh = new SampleHold();
+		sh.input1 = osc.output1;
+		sh.mod1 = gateLfo.output1;
+
+		Function func = new Function();
+		func.expressionString = "t";
+
+		Mixer mix = new Mixer();
+		mix.input1 = crusher.output1;
+		mix.input2 = sh.output1;
+		mix.input3 = func.output1;
+		mix.level1 = 1.0;
+		mix.level2 = 0.5;
+		mix.level3 = 0.5;
+
+		Output out = new Output();
+		out.input1 = mix.output1;
+
+		inst.modules.add(gateLfo);
+		inst.modules.add(osc);
+		inst.modules.add(crusher);
+		inst.modules.add(sh);
+		inst.modules.add(func);
+		inst.modules.add(mix);
+		inst.modules.add(out);
+
+		inst.initialize(SAMPLE_RATE);
+
+		// Verify doesEnvelope filtering
+		assertTrue("Crusher must participate in envelope loop", crusher.doesEnvelope());
+		assertFalse("SampleHold must skip envelope loop", sh.doesEnvelope());
+		assertFalse("Function must skip envelope loop", func.doesEnvelope());
+
+		assertEquals(inst.modules.size() - 2, inst.envelopeModuleCount);
+		assertEquals(inst.envelopeModuleCount, inst.envelopeModules.length);
+
+		boolean foundCrusher = false;
+		boolean foundSh = false;
+		boolean foundFunc = false;
+		for (Module m : inst.envelopeModules) {
+			if (m == crusher) {
+				foundCrusher = true;
+			} else if (m == sh) {
+				foundSh = true;
+			} else if (m == func) {
+				foundFunc = true;
+			}
+		}
+		assertTrue("Crusher should be in envelopeModules", foundCrusher);
+		assertFalse("SampleHold should not be in envelopeModules", foundSh);
+		assertFalse("Function should not be in envelopeModules", foundFunc);
+
+		// Run audio and verify SampleHold/Function metering and Function timeIncrement still work
+		sh.min = 0.0f;
+		sh.max = 0.0f;
+		func.min = 0.0f;
+		func.max = 0.0f;
+		runBlockGenerate(inst, 2400);
+		assertTrue("SampleHold metering should update even when skipped from envelopeModules",
+				sh.max > 0.0f || sh.min < 0.0f);
+		assertTrue("Function metering should update even when skipped from envelopeModules",
+				func.max > 0.0f);
+		assertEquals("Function t should advance accurately without doEnvelope",
+				2399.0f / SAMPLE_RATE, func.output1.value[0], DELTA);
+
+		// Verify Crusher produced non-zero output at level = 0.0
+		assertTrue("Crusher should be non-silent before level change",
+				crusher.max > 0.0f || crusher.min < 0.0f);
+
+		// Verify Crusher picks up live level = 1.0 change through doEnvelope (crush == 0 -> output 0)
+		crusher.level = 1.0;
+		crusher.modulation = 0.0;
+		crusher.rate = 0.0;
+		runBlockGenerate(inst, 2400);
+		for (int s = 0; s < inst.blockSize; s++) {
+			assertEquals("Crusher output should be 0 at level=1.0 after doEnvelope",
+					0.0f, crusher.output1.block[0][s], 0.0f);
+		}
+	}
+
+	private static class EnvelopeSpyModule extends Module {
+		private final boolean participatesInEnvelope;
+		transient int envelopeCalls;
+
+		EnvelopeSpyModule(boolean participatesInEnvelope) {
+			this.participatesInEnvelope = participatesInEnvelope;
+		}
+
+		@Override
+		public boolean doesEnvelope() {
+			return participatesInEnvelope;
+		}
+
+		@Override
+		public boolean doesSynthesis() {
+			return false;
+		}
+
+		@Override
+		public int getInputCount() {
+			return 0;
+		}
+
+		@Override
+		public int getModCount() {
+			return 0;
+		}
+
+		@Override
+		public int getOutputCount() {
+			return 0;
+		}
+
+		@Override
+		public void doEnvelope(int voice) {
+			envelopeCalls++;
+		}
+
+		@Override
+		public void doSynthesis(int startVoice, int endVoice) {
+		}
+	}
+
+	@Test
+	public void testDoEnvelopesRespectsDoesEnvelopeEditingAndConcurrentReinit() throws Exception {
+		Instrument inst = new Instrument();
+		EnvelopeSpyModule activeSpy = new EnvelopeSpyModule(true);
+		EnvelopeSpyModule skippedSpy = new EnvelopeSpyModule(false);
+		inst.modules.add(activeSpy);
+		inst.modules.add(skippedSpy);
+		inst.initialize(SAMPLE_RATE);
+
+		// Direct doEnvelopes() must only call modules with doesEnvelope() == true
+		inst.doEnvelopes();
+		assertEquals(1, activeSpy.envelopeCalls);
+		assertEquals(0, skippedSpy.envelopeCalls);
+
+		// While editing, doEnvelopes() must be a no-op
+		inst.setEditing(true);
+		inst.doEnvelopes();
+		assertEquals(1, activeSpy.envelopeCalls);
+		inst.setEditing(false);
+		inst.doEnvelopes();
+		assertEquals(2, activeSpy.envelopeCalls);
+
+		// Concurrent doEnvelopes() during repeated edit/reinit cycles with changing module counts must not throw
+		final AtomicBoolean running = new AtomicBoolean(true);
+		final AtomicReference<Throwable> failure = new AtomicReference<>();
+		Thread caller = new Thread(() -> {
+			try {
+				while (running.get()) {
+					inst.doEnvelopes();
+				}
+			} catch (Throwable t) {
+				failure.compareAndSet(null, t);
+			}
+		});
+		caller.start();
+		try {
+			for (int i = 0; i < 100; i++) {
+				inst.setEditing(true);
+				EnvelopeSpyModule extra1 = new EnvelopeSpyModule(true);
+				EnvelopeSpyModule extra2 = new EnvelopeSpyModule(true);
+				inst.addModule(extra1);
+				inst.addModule(extra2);
+				inst.setEditing(false);
+
+				inst.setEditing(true);
+				inst.deleteModule(extra1);
+				inst.deleteModule(extra2);
+				inst.setEditing(false);
+			}
+		} finally {
+			running.set(false);
+			caller.join(2000);
+		}
+		if (failure.get() != null) {
+			throw new AssertionError("Concurrent doEnvelopes() threw during reinitialization", failure.get());
+		}
+	}
+
+	@Test
+	public void testCrusherInitialLevelAppliesOnBlockZeroAndFunctionSampleRateEdgeCases() {
+		// 1. Crusher with initial level = 1.0 must output 0 on block 0 without a prior doEnvelope()
+		Instrument inst = new Instrument();
+		Oscillator osc = new Oscillator();
+		osc.waveForm = Oscillator.WaveForm.SINE_WAVE;
+		osc.octave = 4;
+
+		Crusher crusher = new Crusher();
+		crusher.level = 1.0;
+		crusher.rate = 0.0;
+		crusher.modulation = 0.0;
+		crusher.input1 = osc.output1;
+
+		Output out = new Output();
+		out.input1 = crusher.output1;
+
+		inst.modules.add(osc);
+		inst.modules.add(crusher);
+		inst.modules.add(out);
+		inst.initialize(SAMPLE_RATE);
+
+		runBlockGenerate(inst, inst.getBlockSize());
+		for (int s = 0; s < inst.getBlockSize(); s++) {
+			assertEquals("Crusher block 0 sample " + s + " should be 0 when initialized with level=1.0",
+					0.0f, crusher.output1.block[0][s], 0.0f);
+		}
+
+		// 2. Function.initialize with sampleRate <= 0 sets timeIncrement = 0.0 without NaN/Inf
+		Function func = new Function();
+		func.expressionString = "t";
+		func.initialize(1, 0);
+		func.doSynthesisBlock(0, 0, 1);
+		assertEquals(0.0f, func.output1.value[0], 0.0f);
+		assertFalse(Float.isNaN(func.output1.value[0]));
+		assertFalse(Float.isInfinite(func.output1.value[0]));
+
+		// 3. Reinitializing Function at a new sample rate updates timeIncrement accurately
+		func.initialize(1, 24000);
+		func.doSynthesisBlock(0, 0, 24);
+		float after24k = func.output1.value[0];
+		assertEquals(23.0f / 24000.0f, after24k, DELTA);
+
+		func.initialize(1, 48000);
+		func.doSynthesisBlock(0, 0, 48);
+		// t advanced by 24/24000 in the first block, then 47/48000 before the last sample of the second block
+		assertEquals(24.0f / 24000.0f + 47.0f / 48000.0f, func.output1.value[0], DELTA);
 	}
 }

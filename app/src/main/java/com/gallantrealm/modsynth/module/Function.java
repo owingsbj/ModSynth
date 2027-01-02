@@ -576,6 +576,7 @@ public class Function extends Module {
 	@Override
 	public void initialize(int voices, int sampleRate) {
 		super.initialize(voices, sampleRate);
+		timeIncrement = (sampleRate > 0) ? (1.0 / (double) sampleRate) : 0.0;
 		lastm = new double[voices];
 		lastn = new double[voices];
 		lastu = new double[voices];
@@ -698,8 +699,12 @@ public class Function extends Module {
 	private transient double[] lastm, lastn, lastu, lastv;
 
 	@Override
+	public boolean doesEnvelope() {
+		return false;
+	}
+
+	@Override
 	public void doEnvelope(int voice) {
-		timeIncrement = 1.0 / (double)sampleRate;
 	}
 
 	@Override
