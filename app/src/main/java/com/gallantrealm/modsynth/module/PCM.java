@@ -471,21 +471,22 @@ public class PCM extends Module {
 		float newPitch = (float)(octave * 12 + pitch + detune / 100.0f) / NOTES_PER_VOLT + ((input1 != null) ? input1.value[voice] : 0);
 		if (newPitch != lastPitch[voice]) {
 			lastPitch[voice] = newPitch;
-			int key = (int) (newPitch * 100.0 + 0.5);
-			key = (int) Math.max(0, Math.min(notes.length - 1, key));
-			float pitchOffsetFromKey = newPitch * 100.0f - key;
+			float midiPitch = newPitch * NOTES_PER_VOLT + 12.0f;
+			int key = Math.round(midiPitch);
+			key = Math.max(0, Math.min(notes.length - 1, key));
+			float pitchOffsetFromKey = midiPitch - key;
 			if (notes[key] != null) {
 				voiceSampleL[voice] = notes[key].sampleL;
 				voiceSampleR[voice] = notes[key].sampleR;
 				if (voiceSampleL[voice] != null) {
 					voiceArrayL[voice] = voiceSampleL[voice].getData();
-					float frequency = (float) Math.pow(2, (pitchOffsetFromKey + voiceSampleL[voice].noteOffset) / 12.0 + voiceSampleL[voice].tune) * pitchToFrequency(36.0f / 100.0f);
-					fp_freqL[voice] = (long) (frequency * K64 / 64) * voiceSampleL[voice].sampleRate / sampleRate;
+					double ratio = Math.pow(2.0, (pitchOffsetFromKey + voiceSampleL[voice].noteOffset) / 12.0 + voiceSampleL[voice].tune);
+					fp_freqL[voice] = (long) (ratio * K64) * voiceSampleL[voice].sampleRate / sampleRate;
 				}
 				if (voiceSampleR[voice] != null) {
 					voiceArrayR[voice] = voiceSampleR[voice].getData();
-					float frequency = (float) Math.pow(2, (pitchOffsetFromKey + voiceSampleR[voice].noteOffset) / 12.0 + voiceSampleR[voice].tune) * pitchToFrequency(36.0f / 100.0f);
-					fp_freqR[voice] = (long) (frequency * K64 / 64) * voiceSampleR[voice].sampleRate / sampleRate;
+					double ratio = Math.pow(2.0, (pitchOffsetFromKey + voiceSampleR[voice].noteOffset) / 12.0 + voiceSampleR[voice].tune);
+					fp_freqR[voice] = (long) (ratio * K64) * voiceSampleR[voice].sampleRate / sampleRate;
 				}
 			}
 		}
