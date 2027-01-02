@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import com.gallantrealm.modsynth.AssetLoader;
+import com.gallantrealm.modsynth.BiQuadraticFilter;
 import com.gallantrealm.modsynth.ClientModel;
 import com.gallantrealm.modsynth.Instrument;
 import jp.kshoji.com.sun.media.sound.ModelByteBuffer;
@@ -30,6 +31,26 @@ public class PCM extends Module {
 	private static final long serialVersionUID = 1L;
 
 	static final double K64 = 65536;
+	static final double BUTTERWORTH_Q = 1.0 / Math.sqrt(2.0);
+	static final float DEFAULT_FILTER_FC_CENTS = 13500.0f;
+	static final float MIN_FILTER_FC_CENTS = 1500.0f;
+
+	static float sustainToLinear(float sustainCentibels) {
+		if (sustainCentibels <= 0.0f) {
+			return 1.0f;
+		}
+		if (sustainCentibels >= 1000.0f) {
+			return 0.0f;
+		}
+		return (float) Math.pow(10.0, -sustainCentibels / 200.0);
+	}
+
+	static float filterFcToHz(float fcCents) {
+		if (fcCents >= DEFAULT_FILTER_FC_CENTS) {
+			return 0.0f;
+		}
+		return (float) (8.176 * Math.pow(2.0, Math.max(MIN_FILTER_FC_CENTS, fcCents) / 1200.0));
+	}
 
 	public boolean loop;
 	public double duty = 0.5;
@@ -111,6 +132,7 @@ public class PCM extends Module {
 		public float decay;
 		public float sustain;
 		public float release;
+		public float filterFc;
 		public Sample(int noteOffset, short[] sarray, int sampleRate, int mode, long startLoopOffset, long endLoopOffset, double tune) {
 			this(noteOffset, sarray, sampleRate, mode, startLoopOffset, endLoopOffset, tune, 0.0f, 0.0f, 1.0f, 1000.0f);
 		}
@@ -159,6 +181,10 @@ public class PCM extends Module {
 	transient boolean[] attacking;
 	transient boolean[] sustaining;
 	transient float[] lastPitch;
+	transient BiQuadraticFilter[] filterL;
+	transient BiQuadraticFilter[] filterR;
+	transient float[] lastFilterFcL;
+	transient float[] lastFilterFcR;
 
 	@Override
 	public boolean requiresUpgrade() {
@@ -183,8 +209,16 @@ public class PCM extends Module {
 		sustaining = new boolean[voices];
 		pcmTune = new float[voices];
 		lastPitch = new float[voices];
+		filterL = new BiQuadraticFilter[voices];
+		filterR = new BiQuadraticFilter[voices];
+		lastFilterFcL = new float[voices];
+		lastFilterFcR = new float[voices];
 		for (int v = 0; v < voices; v++) {
 			lastPitch[v] = -1000;
+			filterL[v] = new BiQuadraticFilter(BiQuadraticFilter.Type.LOWPASS, 1000, sampleRate, BUTTERWORTH_Q);
+			filterR[v] = new BiQuadraticFilter(BiQuadraticFilter.Type.LOWPASS, 1000, sampleRate, BUTTERWORTH_Q);
+			lastFilterFcL[v] = Float.NaN;
+			lastFilterFcR[v] = Float.NaN;
 		}
 		new1 = true;
 		if (octaveCC == null) {
@@ -356,11 +390,17 @@ public class PCM extends Module {
 							decay = globalRegion.getGenerators().get(SF2Region.GENERATOR_DECAYVOLENV);
 						}
 						decay = (float) Math.pow(2, decay / 1200);
-						float sustain = 0;
+						float sustain = 1.0f;
 						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_SUSTAINVOLENV)) {
-							sustain = 1 - region.getGenerators().get(SF2LayerRegion.GENERATOR_SUSTAINVOLENV) / 1000.0f;
+							sustain = sustainToLinear(region.getGenerators().get(SF2LayerRegion.GENERATOR_SUSTAINVOLENV));
 						} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_SUSTAINVOLENV)) {
-							sustain = 1 - globalRegion.getGenerators().get(SF2Region.GENERATOR_SUSTAINVOLENV) / 1000.0f;
+							sustain = sustainToLinear(globalRegion.getGenerators().get(SF2Region.GENERATOR_SUSTAINVOLENV));
+						}
+						float filterFc = 0.0f;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_INITIALFILTERFC)) {
+							filterFc = filterFcToHz(region.getGenerators().get(SF2LayerRegion.GENERATOR_INITIALFILTERFC));
+						} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_INITIALFILTERFC)) {
+							filterFc = filterFcToHz(globalRegion.getGenerators().get(SF2Region.GENERATOR_INITIALFILTERFC));
 						}
 						float release = 0;
 						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_RELEASEVOLENV)) {
@@ -385,7 +425,7 @@ public class PCM extends Module {
 									int rate = (int) sample.getFormat().getSampleRate();
 									String name = sample.getName();
 									System.out.println("    Sample " + name + " originalKey " + originalKey + " rate " + rate + " length " + (data != null ? data.length : 0) + " mode " + mode + " loop " + startLoopOffset + "-" + endLoopOffset + " pan " + pan
-											+ " keys " + startKey + "-" + endKey + " detune " + tune + " attack " + attack + " decay " + decay + " sustain " + sustain + " release " + release);
+											+ " keys " + startKey + "-" + endKey + " detune " + tune + " attack " + attack + " decay " + decay + " sustain " + sustain + " release " + release + " filterFc " + filterFc);
 									if (sample.getPitchCorrection() != 0) {
 										System.out.println("      has pitch correction of " + sample.getPitchCorrection());
 									}
@@ -395,6 +435,7 @@ public class PCM extends Module {
 											notes[key] = new Note();
 										}
 										Sample s = new Sample(offset, data, rate, mode, startLoopOffset, endLoopOffset, tune, attack, decay, sustain, release);
+										s.filterFc = filterFc;
 										if (pan < 0) {
 											notes[key].sampleL = s;
 										} else if (pan > 0) {
@@ -482,12 +523,33 @@ public class PCM extends Module {
 					voiceArrayL[voice] = voiceSampleL[voice].getData();
 					double ratio = Math.pow(2.0, (pitchOffsetFromKey + voiceSampleL[voice].noteOffset) / 12.0 + voiceSampleL[voice].tune);
 					fp_freqL[voice] = (long) (ratio * K64) * voiceSampleL[voice].sampleRate / sampleRate;
+					float fc = voiceSampleL[voice].filterFc;
+					if (filterL != null && fc > 0.0f && fc < sampleRate * 0.45f && lastFilterFcL[voice] != fc) {
+						lastFilterFcL[voice] = fc;
+						filterL[voice].setFrequency(fc);
+					}
 				}
 				if (voiceSampleR[voice] != null) {
 					voiceArrayR[voice] = voiceSampleR[voice].getData();
 					double ratio = Math.pow(2.0, (pitchOffsetFromKey + voiceSampleR[voice].noteOffset) / 12.0 + voiceSampleR[voice].tune);
 					fp_freqR[voice] = (long) (ratio * K64) * voiceSampleR[voice].sampleRate / sampleRate;
+					float fc = voiceSampleR[voice].filterFc;
+					if (filterR != null && fc > 0.0f && fc < sampleRate * 0.45f && lastFilterFcR[voice] != fc) {
+						lastFilterFcR[voice] = fc;
+						filterR[voice].setFrequency(fc);
+					}
 				}
+			} else {
+				voiceSampleL[voice] = null;
+				voiceSampleR[voice] = null;
+				voiceArrayL[voice] = null;
+				voiceArrayR[voice] = null;
+				fp_freqL[voice] = 0;
+				fp_freqR[voice] = 0;
+				playing[voice] = false;
+				attacking[voice] = false;
+				sustaining[voice] = false;
+				volume[voice] = 0.0f;
 			}
 		}
 		if (voiceSampleL[voice] != null) {  // TODO consider envelope for each channel
@@ -495,6 +557,12 @@ public class PCM extends Module {
 				if (mod1.value[voice] > 0 && lastGate[voice] <= 0) {
 					fp_phaseL[voice] = 0;
 					fp_phaseR[voice] = 0;
+					if (filterL != null) {
+						filterL[voice].reset();
+					}
+					if (filterR != null) {
+						filterR[voice].reset();
+					}
 					playing[voice] = true;
 					attacking[voice] = true;
 					sustaining[voice] = true;
@@ -549,6 +617,7 @@ public class PCM extends Module {
 	public void doSynthesis(int startVoice, int endVoice) {
 		Link out1 = output1;
 		Link out2 = output2;
+		float maxFilterFc = sampleRate * 0.45f;
 		for (int voice = startVoice; voice <= endVoice; voice++) {
 			long phaseL = fp_phaseL[voice] + fp_freqL[voice];
 			long phaseR = fp_phaseR[voice] + fp_freqR[voice];
@@ -570,7 +639,11 @@ public class PCM extends Module {
 					if (indexL < arrayL.length - 1) {
 						// choose two points on sample and obtain weighted average to anti-alias
 						float weight = (phaseL & 0xFFFF) * INV_65536;
-						out1.value[voice] = ((1.0f - weight) * arrayL[indexL] + weight * arrayL[indexL + 1]) * volScale;
+						float sL = ((1.0f - weight) * arrayL[indexL] + weight * arrayL[indexL + 1]) * volScale;
+						if (filterL != null && sampleL.filterFc > 0.0f && sampleL.filterFc < maxFilterFc) {
+							sL = (float) filterL[voice].filter(sL);
+						}
+						out1.value[voice] = sL;
 					} else {
 						playing[voice] = false;
 						out1.value[voice] = 0.0f;
@@ -592,7 +665,11 @@ public class PCM extends Module {
 					if (indexR < arrayR.length - 1) {
 						// choose two points on sample and obtain weighted average to anti-alias
 						float weight = (phaseR & 0xFFFF) * INV_65536;
-						out2.value[voice] = ((1.0f - weight) * arrayR[indexR] + weight * arrayR[indexR + 1]) * volScale;
+						float sR = ((1.0f - weight) * arrayR[indexR] + weight * arrayR[indexR + 1]) * volScale;
+						if (filterR != null && sampleR.filterFc > 0.0f && sampleR.filterFc < maxFilterFc) {
+							sR = (float) filterR[voice].filter(sR);
+						}
+						out2.value[voice] = sR;
 					} else {
 						playing[voice] = false;
 						out2.value[voice] = 0.0f;
@@ -613,6 +690,7 @@ public class PCM extends Module {
 	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
 		Link out1 = output1;
 		Link out2 = output2;
+		float maxFilterFc = sampleRate * 0.45f;
 
 		for (int voice = startVoice; voice <= endVoice; voice++) {
 			if (!playing[voice]) {
@@ -637,6 +715,8 @@ public class PCM extends Module {
 
 			boolean hasL = (sampleL != null && arrayL != null);
 			boolean hasR = (sampleR != null && arrayR != null);
+			boolean useFilterL = hasL && filterL != null && sampleL.filterFc > 0.0f && sampleL.filterFc < maxFilterFc;
+			boolean useFilterR = hasR && filterR != null && sampleR.filterFc > 0.0f && sampleR.filterFc < maxFilterFc;
 
 			if (hasL && hasR) {
 				boolean loopL = (sampleL.mode == 1);
@@ -647,6 +727,8 @@ public class PCM extends Module {
 				long endLoopR = sampleR.endLoopOffset;
 				long loopLenR = endLoopR - sampleR.startLoopOffset;
 				int maxIdxR = arrayR.length - 1;
+				int countL = 0;
+				int countR = 0;
 				for (int s = 0; s < blockSize; s++) {
 					phaseL += freqL;
 					phaseR += freqR;
@@ -660,6 +742,7 @@ public class PCM extends Module {
 						if (indexL < maxIdxL) {
 							float w = (phaseL & 0xFFFF) * INV_65536;
 							outL[s] = ((1.0f - w) * arrayL[indexL] + w * arrayL[indexL + 1]) * volScale;
+							countL++;
 						} else {
 							isPlaying = false;
 							outL[s] = 0.0f;
@@ -673,6 +756,7 @@ public class PCM extends Module {
 						if (indexR < maxIdxR) {
 							float w = (phaseR & 0xFFFF) * INV_65536;
 							outR[s] = ((1.0f - w) * arrayR[indexR] + w * arrayR[indexR + 1]) * volScale;
+							countR++;
 						} else {
 							isPlaying = false;
 							outR[s] = 0.0f;
@@ -682,6 +766,12 @@ public class PCM extends Module {
 						outR[s] = 0.0f;
 					}
 				}
+				if (useFilterL && countL > 0) {
+					filterL[voice].filterBlock(outL, outL, countL);
+				}
+				if (useFilterR && countR > 0) {
+					filterR[voice].filterBlock(outR, outR, countR);
+				}
 				out1.voiceSilent[voice] = false;
 				out2.voiceSilent[voice] = false;
 			} else if (hasL) {
@@ -689,6 +779,7 @@ public class PCM extends Module {
 				long endLoopL = sampleL.endLoopOffset;
 				long loopLenL = endLoopL - sampleL.startLoopOffset;
 				int maxIdxL = arrayL.length - 1;
+				int countL = 0;
 				for (int s = 0; s < blockSize; s++) {
 					phaseL += freqL;
 					if (isPlaying) {
@@ -701,6 +792,7 @@ public class PCM extends Module {
 						if (indexL < maxIdxL) {
 							float w = (phaseL & 0xFFFF) * INV_65536;
 							outL[s] = ((1.0f - w) * arrayL[indexL] + w * arrayL[indexL + 1]) * volScale;
+							countL++;
 						} else {
 							isPlaying = false;
 							outL[s] = 0.0f;
@@ -708,6 +800,9 @@ public class PCM extends Module {
 					} else {
 						outL[s] = 0.0f;
 					}
+				}
+				if (useFilterL && countL > 0) {
+					filterL[voice].filterBlock(outL, outL, countL);
 				}
 				phaseR += freqR * blockSize;
 				out1.voiceSilent[voice] = false;
@@ -717,6 +812,7 @@ public class PCM extends Module {
 				long endLoopR = sampleR.endLoopOffset;
 				long loopLenR = endLoopR - sampleR.startLoopOffset;
 				int maxIdxR = arrayR.length - 1;
+				int countR = 0;
 				for (int s = 0; s < blockSize; s++) {
 					phaseR += freqR;
 					if (isPlaying) {
@@ -729,6 +825,7 @@ public class PCM extends Module {
 						if (indexR < maxIdxR) {
 							float w = (phaseR & 0xFFFF) * INV_65536;
 							outR[s] = ((1.0f - w) * arrayR[indexR] + w * arrayR[indexR + 1]) * volScale;
+							countR++;
 						} else {
 							isPlaying = false;
 							outR[s] = 0.0f;
@@ -736,6 +833,9 @@ public class PCM extends Module {
 					} else {
 						outR[s] = 0.0f;
 					}
+				}
+				if (useFilterR && countR > 0) {
+					filterR[voice].filterBlock(outR, outR, countR);
 				}
 				phaseL += freqL * blockSize;
 				out1.clearVoiceBlock(voice, blockSize);
