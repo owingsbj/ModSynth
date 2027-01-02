@@ -112,14 +112,14 @@ public class KeyboardViewer extends ModuleViewer {
 		}
 
 		SeekBar keyboardPortamento = (SeekBar) view.findViewById(R.id.keyboardPortamento);
-		keyboardPortamento.setProgress((int) (100.0 * Math.pow(module.portamento, 10.0)));
+		keyboardPortamento.setProgress(Keyboard.portamentoToProgress(module.portamento));
 		keyboardPortamento.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
 			public void onStopTrackingTouch(SeekBar seekBar) {
 			}
 			public void onStartTrackingTouch(SeekBar seekBar) {
 			}
 			public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-				module.portamento = Math.pow(progress / 100.0, 0.1);
+				module.portamento = (progress <= 0) ? 0.0 : Math.pow(progress / 100.0, 0.1);
 				instrument.moduleUpdated(module);
 			}
 		});
@@ -180,7 +180,7 @@ public class KeyboardViewer extends ModuleViewer {
 		if (module.portamentoCC.cc == cc) {
 			if (view != null) {
 				SeekBar keyboardPortamento = (SeekBar) view.findViewById(R.id.keyboardPortamento);
-				keyboardPortamento.setProgress((int) (100.0 * Math.pow(module.portamento, 10.0)));
+				keyboardPortamento.setProgress(Keyboard.portamentoToProgress(module.portamento));
 			}
 		}
 		if (module.voicesCC.cc == cc) {

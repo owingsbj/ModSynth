@@ -1,6 +1,7 @@
 package com.gallantrealm.modsynth;
 
 import com.gallantrealm.modsynth.module.Amp;
+import com.gallantrealm.modsynth.module.Keyboard;
 import com.gallantrealm.modsynth.module.Module;
 import com.gallantrealm.modsynth.module.Output;
 
@@ -80,6 +81,36 @@ public class BuiltInInstrumentsTest {
 				}
 			}
 		}
+	}
+
+	@Test
+	public void testBuiltInInstrumentsHaveNoHiddenPortamento() throws Exception {
+		File instrumentsDir = new File("src/main/assets/Instruments");
+		if (!instrumentsDir.exists()) {
+			instrumentsDir = new File("app/src/main/assets/Instruments");
+		}
+		File[] files = instrumentsDir.listFiles((dir, name) -> name.endsWith(".modsynth"));
+		assertNotNull(files);
+		Arrays.sort(files);
+
+		StringBuilder hidden = new StringBuilder();
+		for (File file : files) {
+			Instrument instrument;
+			try (ObjectInputStream in = new ObjectInputStream(new FileInputStream(file))) {
+				instrument = (Instrument) in.readObject();
+			}
+			Keyboard kb = instrument.getKeyboardModule();
+			if (kb != null && kb.portamento != 0.0) {
+				int progress = Keyboard.portamentoToProgress(kb.portamento);
+				if (progress == 0 || kb.portamento < Keyboard.MIN_PORTAMENTO) {
+					hidden.append(file.getName())
+						.append(" (voices=").append(kb.voices)
+						.append(", portamento=").append(kb.portamento)
+						.append(")\n");
+				}
+			}
+		}
+		assertEquals("Instruments with hidden or sub-threshold portamento:\n" + hidden, 0, hidden.length());
 	}
 
 	private static List<Amp> findFinalAmps(Instrument instrument) {

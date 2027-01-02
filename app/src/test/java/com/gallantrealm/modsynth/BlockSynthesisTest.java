@@ -2963,12 +2963,12 @@ public class BlockSynthesisTest {
 
 		Keyboard kb = new Keyboard();
 		kb.voices = 2;
-		kb.portamento = 0.5;
+		kb.portamento = 0.7;
 		kb.initialize(2, SAMPLE_RATE);
 		java.lang.reflect.Field fPort = Keyboard.class.getDeclaredField("fPortamento");
 		fPort.setAccessible(true);
 		kb.doEnvelope(0);
-		assertEquals((float) Math.pow(0.5, 250.0 / Instrument.ENVELOPE_RATE), fPort.getFloat(kb), 1e-6f);
+		assertEquals((float) Math.pow(0.7, 250.0 / Instrument.ENVELOPE_RATE), fPort.getFloat(kb), 1e-6f);
 		kb.portamento = 0.8;
 		kb.doEnvelope(0);
 		assertEquals((float) Math.pow(0.8, 250.0 / Instrument.ENVELOPE_RATE), fPort.getFloat(kb), 1e-6f);

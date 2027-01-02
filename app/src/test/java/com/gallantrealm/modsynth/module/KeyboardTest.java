@@ -99,6 +99,77 @@ public class KeyboardTest {
 	}
 
 	@Test
+	public void testFreshVoiceWithPortamentoStartsAtTargetPitch() {
+		Keyboard keyboard = new Keyboard();
+		keyboard.voices = 5;
+		keyboard.portamento = 0.8;
+		keyboard.initialize(5, 44100);
+
+		keyboard.notePress(48, 1.0f);
+		keyboard.doEnvelope(0);
+		float firstTickPitch = keyboard.output1.value[0];
+
+		assertEquals(48.0f / Module.NOTES_PER_VOLT, firstTickPitch, DELTA);
+	}
+
+	@Test
+	public void testReusedVoiceWithPortamentoGlidesFromPreviousNote() {
+		Keyboard keyboard = new Keyboard();
+		keyboard.voices = 2;
+		keyboard.portamento = 0.8;
+		keyboard.initialize(2, 44100);
+
+		// Press and release on voice 0
+		keyboard.notePress(36, 1.0f);
+		keyboard.doEnvelope(0);
+		float note36Pitch = 36.0f / Module.NOTES_PER_VOLT;
+		assertEquals(note36Pitch, keyboard.output1.value[0], DELTA);
+		keyboard.noteRelease(36);
+		keyboard.doEnvelope(0);
+
+		// Fill voice 1 so voice 0 is the oldest released voice, then press note 48 on voice 0
+		keyboard.notePress(60, 1.0f);
+		keyboard.doEnvelope(1);
+		keyboard.noteRelease(60);
+		keyboard.doEnvelope(1);
+
+		keyboard.notePress(48, 1.0f);
+		keyboard.doEnvelope(0);
+		float targetPitch = 48.0f / Module.NOTES_PER_VOLT;
+		assertTrue("Expected reused voice pitch to start between 36 and 48",
+				keyboard.output1.value[0] > note36Pitch && keyboard.output1.value[0] < targetPitch);
+	}
+
+	@Test
+	public void testPortamentoThresholdMatchesSliderProgress() {
+		assertEquals(0, Keyboard.portamentoToProgress(0.0));
+		assertEquals(0, Keyboard.portamentoToProgress(0.29));
+		assertEquals(0, Keyboard.portamentoToProgress(Math.nextDown(Keyboard.MIN_PORTAMENTO)));
+		assertEquals(1, Keyboard.portamentoToProgress(Keyboard.MIN_PORTAMENTO));
+		assertEquals(99, Keyboard.portamentoToProgress(Math.pow(0.99, 0.1)));
+		assertEquals(99, Keyboard.portamentoToProgress(1.0));
+
+		Keyboard keyboard = new Keyboard();
+		keyboard.voices = 2;
+		keyboard.portamento = 0.29;
+		keyboard.initialize(2, 44100);
+
+		keyboard.notePress(36, 1.0f);
+		keyboard.doEnvelope(0);
+		keyboard.noteRelease(36);
+		keyboard.doEnvelope(0);
+		keyboard.notePress(60, 1.0f);
+		keyboard.doEnvelope(1);
+		keyboard.noteRelease(60);
+		keyboard.doEnvelope(1);
+
+		keyboard.notePress(48, 1.0f);
+		keyboard.doEnvelope(0);
+		// Below MIN_PORTAMENTO (displays as 0): jumps directly to note 48 without gliding
+		assertEquals(48.0f / Module.NOTES_PER_VOLT, keyboard.output1.value[0], DELTA);
+	}
+
+	@Test
 	public void testLegacyMigrationDefaultsToTwoSemitones() {
 		Keyboard legacy = new Keyboard();
 		legacy.pitchBendRangeSet = false;

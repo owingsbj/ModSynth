@@ -86,10 +86,14 @@ public class Keyboard extends Module {
 		int voice = getVoice(note);
 		//System.out.println("Press: note " + note + " voice " + voice + " velociy " + velocity);
 		boolean retrigger = (allowRetrigger && velocity > 0.0f && (pressed[voice] || damped[voice]));
+		boolean firstPress = (voicePressOrder[voice] == 0);
 		lastNote[voice] = note;
 		voicePlaying[voice] = true;
 		voicePressOrder[voice] = ++pressCounter;
 		preLevel[voice] = frequencyToPitch(noteToFrequency(note, key, 0, 0)) + Settings.tuningCents / 100.0f / 100.0f;
+		if (firstPress) {
+			glideLevel[voice] = preLevel[voice];
+		}
 		pressed[voice] = true;
 		noteForVoice[voice] = note;
 		damped[voice] = false;
@@ -420,12 +424,20 @@ public class Keyboard extends Module {
 			legato = false;
 		}
 		lastPortamento = portamento;
-		fPortamento = (portamento >= 0.01) ? (float) Math.pow(portamento, PORTAMENTO_RATE) : 0.0f;
+		fPortamento = (portamento >= MIN_PORTAMENTO) ? (float) Math.pow(portamento, PORTAMENTO_RATE) : 0.0f;
 	}
 
+	public static final double MIN_PORTAMENTO = Math.pow(0.01, 0.1);
 	private static final double PORTAMENTO_RATE = 250.0 / Instrument.ENVELOPE_RATE;
 	private transient double lastPortamento = Double.NaN;
 	private transient float fPortamento;
+
+	public static int portamentoToProgress(double portamento) {
+		if (portamento < MIN_PORTAMENTO) {
+			return 0;
+		}
+		return Math.max(1, Math.min(99, (int) Math.round(100.0 * Math.pow(portamento, 10.0))));
+	}
 
 	@Override
 	public void doEnvelope(int voice) {
@@ -448,7 +460,7 @@ public class Keyboard extends Module {
 		}
 		justReleased[voice] = false;
 		double currentPortamento = portamento;
-		if (currentPortamento < 0.01 || (voices == 1 && !sliding)) {
+		if (currentPortamento < MIN_PORTAMENTO || (voices == 1 && !sliding)) {
 			glideLevel[voice] = preLevel[voice];
 		} else {
 			if (currentPortamento != lastPortamento) {
