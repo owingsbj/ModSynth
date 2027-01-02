@@ -1,5 +1,7 @@
 package com.gallantrealm.modsynth.module;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 public class Output extends Module {
 	private static final long serialVersionUID = 1L;
 
@@ -43,15 +45,38 @@ public class Output extends Module {
 		blockRight = new float[blockSize];
 		quietCycles = 0;
 		blockPeak = 0.0f;
+		limiterBits.set(Float.floatToRawIntBits(1.0f));
 		limiter = 1.0f;
 	}
 
 	@Override
 	public void doEnvelope(int voice) {
 		if (voice == 0) {
-			float current = limiter;
-			if (current < 1.0f) {
-				limiter = Math.min(1.0f, current + 0.001f);
+			while (true) {
+				int oldBits = limiterBits.get();
+				float current = Float.intBitsToFloat(oldBits);
+				if (current >= 1.0f) {
+					break;
+				}
+				float next = Math.min(1.0f, current + 0.001f);
+				if (limiterBits.compareAndSet(oldBits, Float.floatToRawIntBits(next))) {
+					limiter = next;
+					break;
+				}
+			}
+		}
+	}
+
+	private static float attenuateLimiter(float target) {
+		while (true) {
+			int oldBits = limiterBits.get();
+			float existing = Float.intBitsToFloat(oldBits);
+			if (target >= existing) {
+				return existing;
+			}
+			if (limiterBits.compareAndSet(oldBits, Float.floatToRawIntBits(target))) {
+				limiter = target;
+				return target;
 			}
 		}
 	}
@@ -62,33 +87,40 @@ public class Output extends Module {
 	public transient float[] blockRight;
 	private transient float blockPeak;
 
-	public static transient volatile float limiter;
+	private static final AtomicInteger limiterBits = new AtomicInteger(Float.floatToRawIntBits(1.0f));
+	public static volatile float limiter = 1.0f;
 
 	@Override
 	public final void doSynthesis(int startVoice, int endVoice) {
-		if (input1 != null) {
+		Link in1 = input1;
+		if (in1 != null) {
 			for (int voice = startVoice; voice <= endVoice; voice++) {
-				fleft += input1.value[voice];
+				fleft += in1.value[voice];
 			}
 		}
-		if (input2 != null) {
+		Link in2 = input2;
+		if (in2 != null) {
 			for (int voice = startVoice; voice <= endVoice; voice++) {
-				fright += input2.value[voice];
+				fright += in2.value[voice];
 			}
 		}
-		float current = limiter;
-		float newleft = fleft * current;
-		float newright = fright * current;
-		if (newleft > 1.0f || newright > 1.0f || newleft < -1.0f || newright < -1.0f) {
-			while (newleft > 1.0f || newright > 1.0f || newleft < -1.0f || newright < -1.0f) {
-				current = Math.max(0.0f, current - 0.01f);
-				newleft = fleft * current;
-				newright = fright * current;
-			}
-			limiter = current;
+		float absL = Math.abs(fleft);
+		if (!(absL <= Float.MAX_VALUE)) {
+			fleft = 0.0f;
+			absL = 0.0f;
 		}
-		fleft = newleft;
-		fright = newright;
+		float absR = Math.abs(fright);
+		if (!(absR <= Float.MAX_VALUE)) {
+			fright = 0.0f;
+			absR = 0.0f;
+		}
+		float current = Float.intBitsToFloat(limiterBits.get());
+		float rawPeak = Math.max(absL, absR);
+		if (rawPeak * current > 1.0f) {
+			current = attenuateLimiter(1.0f / rawPeak);
+		}
+		fleft *= current;
+		fright *= current;
 	}
 
 	@Override
@@ -121,21 +153,28 @@ public class Output extends Module {
 				}
 			}
 		}
-		float current = limiter;
+		float current = Float.intBitsToFloat(limiterBits.get());
 		float initial = current;
 		float peak = 0.0f;
 		for (int s = 0; s < blockSize; s++) {
 			float l = left[s];
 			float r = right[s];
+			float absL = Math.abs(l);
+			if (!(absL <= Float.MAX_VALUE)) {
+				l = 0.0f;
+				absL = 0.0f;
+			}
+			float absR = Math.abs(r);
+			if (!(absR <= Float.MAX_VALUE)) {
+				r = 0.0f;
+				absR = 0.0f;
+			}
+			float rawPeak = Math.max(absL, absR);
+			if (rawPeak * current > 1.0f) {
+				current = 1.0f / rawPeak;
+			}
 			float nl = l * current;
 			float nr = r * current;
-			if (nl > 1.0f || nr > 1.0f || nl < -1.0f || nr < -1.0f) {
-				while (nl > 1.0f || nr > 1.0f || nl < -1.0f || nr < -1.0f) {
-					current = Math.max(0.0f, current - 0.01f);
-					nl = l * current;
-					nr = r * current;
-				}
-			}
 			left[s] = nl;
 			right[s] = nr;
 			float absSum = Math.abs(nl + nr);
@@ -143,8 +182,8 @@ public class Output extends Module {
 				peak = absSum;
 			}
 		}
-		if (current != initial) {
-			limiter = current;
+		if (current < initial) {
+			attenuateLimiter(current);
 		}
 		fleft = left[blockSize - 1];
 		fright = right[blockSize - 1];

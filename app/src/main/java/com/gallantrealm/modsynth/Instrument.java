@@ -173,7 +173,7 @@ public class Instrument extends AbstractInstrument {
 		if (selectedModule == removeModule) {
 			selectedModule = null;
 		}
-		voiceCount = getVoices();
+		updateVoiceCount();
 		dirty = true;
 	}
 
@@ -204,7 +204,13 @@ public class Instrument extends AbstractInstrument {
 	}
 
 	public synchronized void updateVoiceCount() {
-		voiceCount = getVoices();
+		int newVoiceCount = getVoices();
+		if (initialized) {
+			for (int m = 0; m < modules.size(); m++) {
+				modules.get(m).prepareVoices(newVoiceCount);
+			}
+		}
+		voiceCount = newVoiceCount;
 	}
 
 	public synchronized void setEditing(boolean edit) {
@@ -332,7 +338,11 @@ public class Instrument extends AbstractInstrument {
 					: SAMPLERATE_DIV_ENVELOPERATE;
 			blockIndex = blockSize;
 			t = 0;
-			voiceCount = getVoices();
+			int activeVoices = getVoices();
+			for (int m = 0; m < modules.size(); m++) {
+				modules.get(m).prepareVoices(activeVoices);
+			}
+			voiceCount = activeVoices;
 			outputModule = getOutputModule();
 
 			initialized = true;
@@ -355,7 +365,7 @@ public class Instrument extends AbstractInstrument {
 	public synchronized void addModule(Module module) {
 		modules.add(module);
 		module.initialize(MAX_VOICES, sampleRate);
-		voiceCount = getVoices();
+		updateVoiceCount();
 		dirty = true;
 	}
 

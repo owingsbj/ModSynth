@@ -47,6 +47,8 @@ public class Delay extends Module {
 	private transient int[] echoIndex;
 	private transient float[][] echoTable;
 	private transient int[] silentSamples;
+	private transient float fdelayLevel;
+	private transient float ffeedback;
 
 	@Override
 	public void initialize(int voices, int sampleRate) {
@@ -56,12 +58,20 @@ public class Delay extends Module {
 			delayLevel = 1.0;
 			respectdelayLevel = true;
 		}
-		echoTable = new float[voices][sampleRate];
+		// Pre-allocate voice 0; additional voice buffers are allocated via prepareVoices() when voice count changes.
+		echoTable = new float[voices][];
+		if (voices > 0 && sampleRate > 0) {
+			echoTable[0] = new float[sampleRate];
+		}
 		echoIndex = new int[voices];
 		silentSamples = new int[voices];
+		int initialDelay = (sampleRate > 0) ? Math.max(0, Math.min(sampleRate - 1, (int) (delayTime * sampleRate))) : 0;
 		for (int v = 0; v < voices; v++) {
 			silentSamples[v] = sampleRate;
+			fp_delayTime[v] = initialDelay;
 		}
+		fdelayLevel = (float) delayLevel;
+		ffeedback = (float) feedback;
 		if (delayTimeCC == null) {
 			delayTimeCC = new CC();
 		}
@@ -76,46 +86,83 @@ public class Delay extends Module {
 		}
 	}
 
-	private transient float fdelayLevel;
-	
+	@Override
+	public void prepareVoices(int activeVoices) {
+		float[][] table = echoTable;
+		int sr = sampleRate;
+		if (table == null || sr <= 0) {
+			return;
+		}
+		int limit = Math.min(activeVoices, table.length);
+		for (int v = 0; v < limit; v++) {
+			if (table[v] == null) {
+				table[v] = new float[sr];
+			}
+		}
+	}
+
 	@Override
 	public void doEnvelope(int voice) {
-		fdelayLevel = (float)delayLevel;
-		if (mod1 != null) {
-			fp_delayTime[voice] = (int) ((delayTime + flangeAmount * (mod1.value[voice]) / 100.0) * sampleRate);
+		fdelayLevel = (float) delayLevel;
+		ffeedback = (float) feedback;
+		int sr = sampleRate;
+		if (sr > 0) {
+			if (mod1 != null) {
+				fp_delayTime[voice] = (int) ((delayTime + flangeAmount * (mod1.value[voice]) / 100.0) * sr);
+			} else {
+				fp_delayTime[voice] = (int) (delayTime * sr);
+			}
+			fp_delayTime[voice] = Math.max(0, Math.min(sr - 1, fp_delayTime[voice]));
 		} else {
-			fp_delayTime[voice] = (int) (delayTime * sampleRate);
+			fp_delayTime[voice] = 0;
 		}
-		fp_delayTime[voice] = Math.max(0, Math.min(sampleRate, fp_delayTime[voice]));
 	}
 
 	@Override
 	public void doSynthesis(int startVoice, int endVoice) {
-		if (input1 == null) {
+		Link in1 = input1;
+		Link out1 = output1;
+		if (in1 == null) {
 			for (int voice = startVoice; voice <= endVoice; voice++) {
-				output1.value[voice] = 0;
+				out1.value[voice] = 0.0f;
 			}
-		} else {
-			for (int voice = startVoice; voice <= endVoice; voice++) {
-				if (mod1 != null) {
-					int delay = (int) ((delayTime + flangeAmount * (mod1.value[voice]) / 100.0) * sampleRate);
-					fp_delayTime[voice] = (delay < 0) ? 0 : ((delay > sampleRate) ? sampleRate : delay);
-				}
-				float sample = input1.value[voice];
-				int ei = (echoIndex[voice] + 1);
-				if (ei == sampleRate) {
-					ei = 0;
-				}
-				echoTable[voice][ei] = sample;
-				int delayIndex = ei - fp_delayTime[voice];
-				if (delayIndex < 0) {
-					delayIndex += sampleRate;
-				}
-				float delayedSampleL = echoTable[voice][delayIndex];
-				output1.value[voice] = fdelayLevel * delayedSampleL + (1.0f - fdelayLevel) * sample;
-				echoTable[voice][ei] += feedback * delayedSampleL;
-				echoIndex[voice] = ei;
+			return;
+		}
+		int sr = sampleRate;
+		if (sr <= 0) {
+			return;
+		}
+		Link m1 = mod1;
+		float dl = fdelayLevel;
+		float invDl = 1.0f - dl;
+		float fb = ffeedback;
+		float baseDelay = (float) (delayTime * sr);
+		float flangeScale = (float) (flangeAmount * sr * 0.01);
+		int maxDelay = sr - 1;
+		for (int voice = startVoice; voice <= endVoice; voice++) {
+			if (m1 != null) {
+				int delay = (int) (baseDelay + flangeScale * m1.value[voice]);
+				fp_delayTime[voice] = (delay < 0) ? 0 : ((delay > maxDelay) ? maxDelay : delay);
 			}
+			float sample = in1.value[voice];
+			float[] echo = echoTable[voice];
+			if (echo == null) {
+				out1.value[voice] = invDl * sample;
+				continue;
+			}
+			int ei = echoIndex[voice] + 1;
+			if (ei == sr) {
+				ei = 0;
+			}
+			echo[ei] = sample;
+			int delayIndex = ei - fp_delayTime[voice];
+			if (delayIndex < 0) {
+				delayIndex += sr;
+			}
+			float delayedSampleL = echo[delayIndex];
+			out1.value[voice] = dl * delayedSampleL + invDl * sample;
+			echo[ei] = sample + fb * delayedSampleL;
+			echoIndex[voice] = ei;
 		}
 	}
 
@@ -132,14 +179,14 @@ public class Delay extends Module {
 			}
 			return;
 		}
-		Link m1 = mod1;
 		int sr = sampleRate;
 		if (sr <= 0) {
 			return;
 		}
+		Link m1 = mod1;
 		float dl = fdelayLevel;
 		float invDl = 1.0f - dl;
-		double fb = feedback;
+		float fb = ffeedback;
 
 		if (m1 == null) {
 			for (int voice = startVoice; voice <= endVoice; voice++) {
@@ -149,9 +196,23 @@ public class Delay extends Module {
 					out1.clearVoiceBlock(voice, blockSize);
 					continue;
 				}
+				float[] echo = echoTable[voice];
+				if (echo == null) {
+					echoIndex[voice] = (echoIndex[voice] + blockSize) % sr;
+					if (inSilent) {
+						out1.clearVoiceBlock(voice, blockSize);
+					} else {
+						float[] in = in1.block[voice];
+						float[] out = out1.block[voice];
+						for (int s = 0; s < blockSize; s++) {
+							out[s] = invDl * in[s];
+						}
+						out1.voiceSilent[voice] = false;
+					}
+					continue;
+				}
 				float[] in = in1.block[voice];
 				float[] out = out1.block[voice];
-				float[] echo = echoTable[voice];
 				int ei = echoIndex[voice];
 				int dt = fp_delayTime[voice];
 				boolean blockAllSilent = inSilent;
@@ -168,7 +229,7 @@ public class Delay extends Module {
 					}
 					float delayedSampleL = echo[delayIndex];
 					float outSample = dl * delayedSampleL + invDl * sample;
-					float stored = (float) (sample + fb * delayedSampleL);
+					float stored = sample + fb * delayedSampleL;
 					if (inSilent && Math.abs(stored) < 1e-8f) {
 						stored = 0.0f;
 					} else {
@@ -187,28 +248,46 @@ public class Delay extends Module {
 				out1.voiceSilent[voice] = false;
 			}
 		} else {
-			double dTime = delayTime;
-			double fAmt = flangeAmount;
+			float baseDelay = (float) (delayTime * sr);
+			float flangeScale = (float) (flangeAmount * sr * 0.01);
+			int maxDelay = sr - 1;
 			for (int voice = startVoice; voice <= endVoice; voice++) {
 				boolean inSilent = in1.voiceSilent[voice];
 				if (inSilent && silentSamples[voice] >= sr) {
 					float modLast = m1.voiceSilent[voice] ? 0.0f : m1.block[voice][blockSize - 1];
-					int delay = (int) ((dTime + fAmt * modLast / 100.0) * sr);
-					fp_delayTime[voice] = (delay < 0) ? 0 : ((delay > sr) ? sr : delay);
+					int delay = (int) (baseDelay + flangeScale * modLast);
+					fp_delayTime[voice] = (delay < 0) ? 0 : ((delay > maxDelay) ? maxDelay : delay);
 					echoIndex[voice] = (echoIndex[voice] + blockSize) % sr;
 					out1.clearVoiceBlock(voice, blockSize);
+					continue;
+				}
+				float[] echo = echoTable[voice];
+				if (echo == null) {
+					float modLast = m1.voiceSilent[voice] ? 0.0f : m1.block[voice][blockSize - 1];
+					int delay = (int) (baseDelay + flangeScale * modLast);
+					fp_delayTime[voice] = (delay < 0) ? 0 : ((delay > maxDelay) ? maxDelay : delay);
+					echoIndex[voice] = (echoIndex[voice] + blockSize) % sr;
+					if (inSilent) {
+						out1.clearVoiceBlock(voice, blockSize);
+					} else {
+						float[] in = in1.block[voice];
+						float[] out = out1.block[voice];
+						for (int s = 0; s < blockSize; s++) {
+							out[s] = invDl * in[s];
+						}
+						out1.voiceSilent[voice] = false;
+					}
 					continue;
 				}
 				float[] in = in1.block[voice];
 				float[] mod = m1.block[voice];
 				float[] out = out1.block[voice];
-				float[] echo = echoTable[voice];
 				int ei = echoIndex[voice];
 				int dt = fp_delayTime[voice];
 				boolean blockAllSilent = inSilent;
 				for (int s = 0; s < blockSize; s++) {
-					int delay = (int) ((dTime + fAmt * mod[s] / 100.0) * sr);
-					dt = (delay < 0) ? 0 : ((delay > sr) ? sr : delay);
+					int delay = (int) (baseDelay + flangeScale * mod[s]);
+					dt = (delay < 0) ? 0 : ((delay > maxDelay) ? maxDelay : delay);
 					float sample = in[s];
 					ei++;
 					if (ei == sr) {
@@ -221,7 +300,7 @@ public class Delay extends Module {
 					}
 					float delayedSampleL = echo[delayIndex];
 					float outSample = dl * delayedSampleL + invDl * sample;
-					float stored = (float) (sample + fb * delayedSampleL);
+					float stored = sample + fb * delayedSampleL;
 					if (inSilent && Math.abs(stored) < 1e-8f) {
 						stored = 0.0f;
 					} else {

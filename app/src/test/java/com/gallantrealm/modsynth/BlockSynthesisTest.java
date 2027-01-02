@@ -2249,4 +2249,528 @@ public class BlockSynthesisTest {
 		// t advanced by 24/24000 in the first block, then 47/48000 before the last sample of the second block
 		assertEquals(24.0f / 24000.0f + 47.0f / 48000.0f, func.output1.value[0], DELTA);
 	}
+
+	@Test
+	public void testDelayNoEchoBufferAllocationDuringSynthesis() throws Exception {
+		java.lang.reflect.Field fEchoTable = Delay.class.getDeclaredField("echoTable");
+		fEchoTable.setAccessible(true);
+
+		Delay delay = new Delay();
+		delay.delayTime = 0.0005; // 24 samples at 48 kHz
+		delay.delayLevel = 0.5;
+		delay.feedback = 0.25;
+		delay.initialize(Instrument.MAX_VOICES, SAMPLE_RATE);
+
+		float[][] echoTable = (float[][]) fEchoTable.get(delay);
+		assertNotNull("Voice 0 buffer should be pre-allocated", echoTable[0]);
+		for (int v = 1; v < Instrument.MAX_VOICES; v++) {
+			assertTrue("Unused voice " + v + " buffer should stay null after initialize", echoTable[v] == null);
+		}
+
+		Module.Link in = new Module.Link(delay, 0);
+		in.initializeBuffers(Instrument.MAX_VOICES, 48);
+		delay.input1 = in;
+		delay.output1.initializeBuffers(Instrument.MAX_VOICES, 48);
+
+		// Active non-zero input on unprepared voice 2 must NOT allocate during block or per-sample synthesis
+		in.block[2][0] = 0.5f;
+		in.voiceSilent[2] = false;
+		delay.doSynthesisBlock(0, 3, 48);
+		for (int v = 1; v < Instrument.MAX_VOICES; v++) {
+			assertTrue("Voice " + v + " must not allocate echo buffer during doSynthesisBlock", echoTable[v] == null);
+		}
+		assertEquals("Unprepared voice 2 should pass dry signal", 0.25f, delay.output1.block[2][0], 1e-6f);
+
+		in.value[2] = 0.5f;
+		delay.doSynthesis(0, 3);
+		for (int v = 1; v < Instrument.MAX_VOICES; v++) {
+			assertTrue("Voice " + v + " must not allocate echo buffer during doSynthesis", echoTable[v] == null);
+		}
+		assertEquals("Unprepared voice 2 should pass dry signal in doSynthesis", 0.25f, delay.output1.value[2], 1e-6f);
+
+		// Preparing voices on voice-count change allocates only the newly active voices
+		delay.prepareVoices(3);
+		assertNotNull("Prepared voice 1 should allocate echo buffer", echoTable[1]);
+		assertNotNull("Prepared voice 2 should allocate echo buffer", echoTable[2]);
+		assertTrue("Inactive voice 3 should still be null", echoTable[3] == null);
+
+		// Voice 2 now produces delayed echo after 24 samples
+		in.block[2][0] = 1.0f;
+		for (int s = 1; s < 48; s++) {
+			in.block[2][s] = 0.0f;
+		}
+		in.voiceSilent[2] = false;
+		delay.doSynthesisBlock(0, 2, 48);
+		assertEquals("Dry impulse on sample 0", 0.5f, delay.output1.block[2][0], 1e-6f);
+		assertEquals("Delayed echo on sample 24", 0.5f, delay.output1.block[2][24], 1e-6f);
+	}
+
+	@Test
+	public void testMultiOscAndOperatorDoSynthesisMatchesBlock() throws Exception {
+		java.lang.reflect.Field fP1 = Oscillator.class.getDeclaredField("fp_phase1");
+		java.lang.reflect.Field fP2 = MultiOsc.class.getDeclaredField("fp_phase2");
+		java.lang.reflect.Field fP3 = MultiOsc.class.getDeclaredField("fp_phase3");
+		java.lang.reflect.Field fP4 = MultiOsc.class.getDeclaredField("fp_phase4");
+		java.lang.reflect.Field fP5 = MultiOsc.class.getDeclaredField("fp_phase5");
+		fP1.setAccessible(true);
+		fP2.setAccessible(true);
+		fP3.setAccessible(true);
+		fP4.setAccessible(true);
+		fP5.setAccessible(true);
+
+		Oscillator.WaveForm[] forms = { Oscillator.WaveForm.SAWTOOTH_WAVE, Oscillator.WaveForm.PULSE_WAVE };
+		boolean[] useMod = { false, true };
+		for (Oscillator.WaveForm wf : forms) {
+			for (boolean withMod : useMod) {
+				MultiOsc legacy = new MultiOsc();
+				MultiOsc block = new MultiOsc();
+				for (MultiOsc m : new MultiOsc[] { legacy, block }) {
+					m.waveForm = wf;
+					m.octave = 4;
+					m.duty = 0.35;
+					m.modulation = 0.4;
+					m.chorusWidth = 1.5;
+					m.initialize(2, SAMPLE_RATE);
+					((int[]) fP1.get(m))[0] = 1000;
+					((int[]) fP2.get(m))[0] = 2000;
+					((int[]) fP3.get(m))[0] = 3000;
+					((int[]) fP4.get(m))[0] = 4000;
+					((int[]) fP5.get(m))[0] = 5000;
+					((int[]) fP1.get(m))[1] = 6000;
+					((int[]) fP2.get(m))[1] = 7000;
+					((int[]) fP3.get(m))[1] = 8000;
+					((int[]) fP4.get(m))[1] = 9000;
+					((int[]) fP5.get(m))[1] = 10000;
+					m.output1.initializeBuffers(2, 48);
+					m.doEnvelope(0);
+					m.doEnvelope(1);
+				}
+				if (withMod) {
+					Module.Link ml = new Module.Link(legacy, 0);
+					Module.Link mb = new Module.Link(block, 0);
+					ml.initializeBuffers(2, 48);
+					mb.initializeBuffers(2, 48);
+					mb.voiceSilent[0] = false;
+					mb.voiceSilent[1] = false;
+					for (int s = 0; s < 48; s++) {
+						float v0 = (float) Math.sin(s * 0.2);
+						float v1 = (float) Math.cos(s * 0.15);
+						mb.block[0][s] = v0;
+						mb.block[1][s] = v1;
+					}
+					legacy.mod1 = ml;
+					block.mod1 = mb;
+				}
+				float[][] expected = new float[2][48];
+				for (int s = 0; s < 48; s++) {
+					if (withMod) {
+						legacy.mod1.value[0] = block.mod1.block[0][s];
+						legacy.mod1.value[1] = block.mod1.block[1][s];
+					}
+					legacy.doSynthesis(0, 1);
+					expected[0][s] = legacy.output1.value[0];
+					expected[1][s] = legacy.output1.value[1];
+				}
+				block.doSynthesisBlock(0, 1, 48);
+				assertAudioMatches("MultiOsc " + wf + " mod=" + withMod + " v0", expected[0], block.output1.block[0], DELTA);
+				assertAudioMatches("MultiOsc " + wf + " mod=" + withMod + " v1", expected[1], block.output1.block[1], DELTA);
+			}
+		}
+
+		// Operator with feedback and non-zero min
+		Operator opLegacy = new Operator();
+		Operator opBlock = new Operator();
+		for (Operator op : new Operator[] { opLegacy, opBlock }) {
+			op.octave = 4;
+			op.feedback = 0.6;
+			op.min = 0.2;
+			op.max = 0.9;
+			op.initialize(2, SAMPLE_RATE);
+			op.output1.initializeBuffers(2, 48);
+			op.doEnvelope(0);
+			op.doEnvelope(1);
+		}
+		Module.Link inLegacy = new Module.Link(opLegacy, 0);
+		Module.Link inBlock = new Module.Link(opBlock, 0);
+		inLegacy.initializeBuffers(2, 48);
+		inBlock.initializeBuffers(2, 48);
+		inBlock.voiceSilent[0] = false;
+		inBlock.voiceSilent[1] = false;
+		for (int s = 0; s < 48; s++) {
+			inBlock.block[0][s] = 0.25f * (float) Math.sin(s * 0.3);
+			inBlock.block[1][s] = 0.15f * (float) Math.cos(s * 0.2);
+		}
+		opLegacy.input1 = inLegacy;
+		opBlock.input1 = inBlock;
+		float[][] opExpected = new float[2][48];
+		for (int s = 0; s < 48; s++) {
+			inLegacy.value[0] = inBlock.block[0][s];
+			inLegacy.value[1] = inBlock.block[1][s];
+			opLegacy.doSynthesis(0, 1);
+			opExpected[0][s] = opLegacy.output1.value[0];
+			opExpected[1][s] = opLegacy.output1.value[1];
+		}
+		opBlock.doSynthesisBlock(0, 1, 48);
+		assertAudioMatches("Operator v0", opExpected[0], opBlock.output1.block[0], DELTA);
+		assertAudioMatches("Operator v1", opExpected[1], opBlock.output1.block[1], DELTA);
+	}
+
+	@Test
+	public void testOutputDirectPeakLimiterAndRecovery() {
+		Output outSample = new Output();
+		Output outBlock = new Output();
+		outSample.initialize(1, SAMPLE_RATE);
+		outBlock.initialize(1, SAMPLE_RATE);
+
+		Module.Link inL = new Module.Link(outSample, 0);
+		Module.Link inR = new Module.Link(outSample, 0);
+		inL.initializeBuffers(1, 4);
+		inR.initializeBuffers(1, 4);
+		outSample.input1 = inL;
+		outSample.input2 = inR;
+		outBlock.input1 = inL;
+		outBlock.input2 = inR;
+
+		// Single extreme peak of 100.0f should limit directly to 0.01f
+		inL.value[0] = 100.0f;
+		inR.value[0] = -50.0f;
+		outSample.fleft = 0.0f;
+		outSample.fright = 0.0f;
+		outSample.doSynthesis(0, 0);
+		assertEquals(0.01f, Output.limiter, 1e-6f);
+		assertEquals(1.0f, outSample.fleft, 1e-5f);
+		assertEquals(-0.5f, outSample.fright, 1e-5f);
+
+		// Recovery step in doEnvelope should increase limiter by 0.001f
+		outSample.doEnvelope(0);
+		assertEquals(0.011f, Output.limiter, 1e-6f);
+
+		// Block mode with peak 1.5f should limit directly to 1.0f / 1.5f
+		outBlock.initialize(1, SAMPLE_RATE);
+		inL.voiceSilent[0] = false;
+		inR.voiceSilent[0] = false;
+		inL.block[0][0] = 1.5f;
+		inL.block[0][1] = 0.75f;
+		inL.block[0][2] = -1.5f;
+		inL.block[0][3] = 0.0f;
+		inR.block[0][0] = 0.0f;
+		inR.block[0][1] = 0.0f;
+		inR.block[0][2] = 0.0f;
+		inR.block[0][3] = 0.0f;
+		outBlock.doSynthesisBlock(0, 0, 4);
+		assertEquals(1.0f / 1.5f, Output.limiter, 1e-6f);
+		assertEquals(1.0f, outBlock.blockLeft[0], 1e-5f);
+		assertEquals(0.5f, outBlock.blockLeft[1], 1e-5f);
+		assertEquals(-1.0f, outBlock.blockLeft[2], 1e-5f);
+		assertEquals(0.0f, outBlock.blockLeft[3], 1e-5f);
+	}
+
+	@Test
+	public void testDelayPerSampleModulationAndMaxDelayClamp() {
+		// 1. Per-sample mod1 modulation matches between doSynthesis and doSynthesisBlock
+		//    and reflects intra-block modulation changes (not stepped at envelope rate)
+		Delay dLegacy = new Delay();
+		Delay dBlock = new Delay();
+		Delay dUnmod = new Delay();
+		for (Delay d : new Delay[] { dLegacy, dBlock, dUnmod }) {
+			d.delayTime = 0.0005; // 24 samples at 48 kHz
+			d.flangeAmount = 0.04; // +/- 19.2 samples
+			d.delayLevel = 1.0;
+			d.feedback = 0.2;
+			d.initialize(1, SAMPLE_RATE);
+			d.output1.initializeBuffers(1, 48);
+		}
+
+		Module.Link inLegacy = new Module.Link(dLegacy, 0);
+		Module.Link inBlock = new Module.Link(dBlock, 0);
+		Module.Link modLegacy = new Module.Link(dLegacy, 0);
+		Module.Link modBlock = new Module.Link(dBlock, 0);
+		inLegacy.initializeBuffers(1, 48);
+		inBlock.initializeBuffers(1, 48);
+		modLegacy.initializeBuffers(1, 48);
+		modBlock.initializeBuffers(1, 48);
+		dLegacy.input1 = inLegacy;
+		dBlock.input1 = inBlock;
+		dUnmod.input1 = inBlock;
+		dLegacy.mod1 = modLegacy;
+		dBlock.mod1 = modBlock;
+
+		boolean observedModDifference = false;
+		for (int b = 0; b < 4; b++) {
+			inBlock.voiceSilent[0] = false;
+			modBlock.voiceSilent[0] = false;
+			for (int s = 0; s < 48; s++) {
+				int idx = b * 48 + s;
+				inBlock.block[0][s] = (float) Math.sin(idx * 0.23);
+				modBlock.block[0][s] = (float) Math.sin(idx * 0.17);
+			}
+			float[] expected = new float[48];
+			for (int s = 0; s < 48; s++) {
+				inLegacy.value[0] = inBlock.block[0][s];
+				modLegacy.value[0] = modBlock.block[0][s];
+				dLegacy.doSynthesis(0, 0);
+				expected[s] = dLegacy.output1.value[0];
+			}
+			dBlock.doSynthesisBlock(0, 0, 48);
+			dUnmod.doSynthesisBlock(0, 0, 48);
+			assertAudioMatches("Delay mod1 block " + b, expected, dBlock.output1.block[0], DELTA);
+			for (int s = 0; s < 48; s++) {
+				if (Math.abs(dBlock.output1.block[0][s] - dUnmod.output1.block[0][s]) > 1e-3f) {
+					observedModDifference = true;
+				}
+			}
+		}
+		assertTrue("Expected intra-block mod1 to modulate Delay output", observedModDifference);
+
+		// 2. Max delayTime = 1.0 must clamp to sr - 1 (not wrap to 0-sample dry output)
+		int sr = 100;
+		Delay maxDelay = new Delay();
+		maxDelay.delayTime = 1.0;
+		maxDelay.delayLevel = 1.0;
+		maxDelay.feedback = 0.0;
+		maxDelay.initialize(1, sr);
+		maxDelay.doEnvelope(0);
+
+		Module.Link impulseIn = new Module.Link(maxDelay, 0);
+		impulseIn.initializeBuffers(1, 1);
+		maxDelay.input1 = impulseIn;
+
+		impulseIn.value[0] = 1.0f;
+		maxDelay.doSynthesis(0, 0);
+		assertEquals("Sample 0 at delayTime=1.0 must not wrap to dry impulse", 0.0f, maxDelay.output1.value[0], 0.0f);
+
+		impulseIn.value[0] = 0.0f;
+		for (int i = 1; i < sr - 1; i++) {
+			maxDelay.doSynthesis(0, 0);
+			assertEquals("Sample " + i + " before sr-1 should be 0", 0.0f, maxDelay.output1.value[0], 0.0f);
+		}
+		maxDelay.doSynthesis(0, 0);
+		assertEquals("Delayed impulse should arrive at sample sr-1", 1.0f, maxDelay.output1.value[0], 1e-6f);
+	}
+
+	@Test
+	public void testInstrumentPreallocatesDelayEchoBuffersForActiveVoices() throws Exception {
+		java.lang.reflect.Field fEchoTable = Delay.class.getDeclaredField("echoTable");
+		fEchoTable.setAccessible(true);
+
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		kb.voices = 1;
+		Delay delay = new Delay();
+		Output out = new Output();
+		delay.input1 = kb.output1;
+		out.input1 = delay.output1;
+		inst.modules.addAll(Arrays.asList(kb, delay, out));
+
+		// Mono instrument allocates only voice 0
+		inst.initialize(SAMPLE_RATE);
+		float[][] echoTable = (float[][]) fEchoTable.get(delay);
+		assertNotNull(echoTable[0]);
+		for (int v = 1; v < Instrument.MAX_VOICES; v++) {
+			assertTrue("Mono instrument should not allocate voice " + v, echoTable[v] == null);
+		}
+
+		// Increasing keyboard voices pre-allocates newly active voices off the audio thread
+		kb.voices = 4;
+		inst.updateVoiceCount();
+		for (int v = 0; v < 4; v++) {
+			assertNotNull("Active voice " + v + " should be pre-allocated", echoTable[v]);
+		}
+		for (int v = 4; v < Instrument.MAX_VOICES; v++) {
+			assertTrue("Inactive voice " + v + " should remain null", echoTable[v] == null);
+		}
+	}
+
+	@Test
+	public void testOutputSanitizesNonFiniteInputsAndHandlesConcurrentRecovery() throws Exception {
+		Output out = new Output();
+		out.initialize(1, SAMPLE_RATE);
+
+		Module.Link inL = new Module.Link(out, 0);
+		Module.Link inR = new Module.Link(out, 0);
+		inL.initializeBuffers(1, 4);
+		inR.initializeBuffers(1, 4);
+		out.input1 = inL;
+		out.input2 = inR;
+
+		// Per-sample mode: Infinity and NaN must produce 0.0f without poisoning limiter
+		inL.value[0] = Float.POSITIVE_INFINITY;
+		inR.value[0] = Float.NaN;
+		out.fleft = 0.0f;
+		out.fright = 0.0f;
+		out.doSynthesis(0, 0);
+		assertEquals(0.0f, out.fleft, 0.0f);
+		assertEquals(0.0f, out.fright, 0.0f);
+		assertEquals(1.0f, Output.limiter, 0.0f);
+
+		// Block mode: Infinity, -Infinity, NaN alongside valid samples must stay finite
+		inL.voiceSilent[0] = false;
+		inR.voiceSilent[0] = false;
+		inL.block[0][0] = Float.POSITIVE_INFINITY;
+		inL.block[0][1] = Float.NEGATIVE_INFINITY;
+		inL.block[0][2] = Float.NaN;
+		inL.block[0][3] = 2.0f;
+		inR.block[0][0] = 0.5f;
+		inR.block[0][1] = Float.NaN;
+		inR.block[0][2] = -0.25f;
+		inR.block[0][3] = 0.0f;
+		out.doSynthesisBlock(0, 0, 4);
+		for (int s = 0; s < 4; s++) {
+			assertFalse(Float.isNaN(out.blockLeft[s]));
+			assertFalse(Float.isInfinite(out.blockLeft[s]));
+			assertFalse(Float.isNaN(out.blockRight[s]));
+			assertFalse(Float.isInfinite(out.blockRight[s]));
+		}
+		assertEquals(0.0f, out.blockLeft[0], 0.0f);
+		assertEquals(0.5f, out.blockRight[0], 1e-6f);
+		assertEquals(1.0f, out.blockLeft[3], 1e-5f);
+		assertEquals(0.5f, Output.limiter, 1e-6f);
+
+		// Concurrent doEnvelope(0) recovery and doSynthesisBlock attenuation must stay bounded and valid
+		final AtomicBoolean running = new AtomicBoolean(true);
+		final AtomicReference<Throwable> failure = new AtomicReference<>();
+		Thread envThread = new Thread(() -> {
+			try {
+				while (running.get()) {
+					out.doEnvelope(0);
+				}
+			} catch (Throwable t) {
+				failure.compareAndSet(null, t);
+			}
+		});
+		envThread.start();
+		try {
+			inL.block[0][0] = 4.0f;
+			inL.block[0][1] = -4.0f;
+			inL.block[0][2] = 0.5f;
+			inL.block[0][3] = 0.0f;
+			for (int i = 0; i < 200; i++) {
+				out.doSynthesisBlock(0, 0, 4);
+				float lim = Output.limiter;
+				assertTrue("Limiter must remain in (0, 1], got " + lim, lim > 0.0f && lim <= 1.0f);
+			}
+		} finally {
+			running.set(false);
+			envThread.join(2000);
+		}
+		if (failure.get() != null) {
+			throw new AssertionError("Concurrent Output recovery/attenuation failed", failure.get());
+		}
+	}
+
+	@Test
+	public void testOperatorBlockZeroMinAppliesBeforeDoEnvelope() {
+		Operator opSample = new Operator();
+		Operator opBlock = new Operator();
+		for (Operator op : new Operator[] { opSample, opBlock }) {
+			op.octave = 4;
+			op.min = 0.5;
+			op.max = 1.0;
+			op.initialize(1, SAMPLE_RATE);
+			op.output1.initializeBuffers(1, 48);
+		}
+		// Set non-zero phase increment without calling doEnvelope() so waveTable walks past 0
+		try {
+			java.lang.reflect.Field fFreq = Operator.class.getDeclaredField("fp_freq1");
+			fFreq.setAccessible(true);
+			((int[]) fFreq.get(opSample))[0] = 100 << 16;
+			((int[]) fFreq.get(opBlock))[0] = 100 << 16;
+		} catch (Exception e) {
+			throw new RuntimeException(e);
+		}
+
+		float[] expected = new float[48];
+		float peak = 0.0f;
+		for (int s = 0; s < 48; s++) {
+			opSample.doSynthesis(0, 0);
+			expected[s] = opSample.output1.value[0];
+			peak = Math.max(peak, Math.abs(expected[s]));
+		}
+		opBlock.doSynthesisBlock(0, 0, 48);
+		assertTrue("Operator with min > 0 must synthesize non-zero audio on block 0 before doEnvelope", peak > 0.25f);
+		assertAudioMatches("Operator block 0 before doEnvelope", expected, opBlock.output1.block[0], DELTA);
+	}
+
+	@Test
+	public void testPCMDoSynthesisSingleChannelAndDegenerateLoopGuard() {
+		short[] wave = new short[64];
+		for (int i = 0; i < wave.length; i++) {
+			wave[i] = (short) (Math.sin(2.0 * Math.PI * i / 16.0) * 16000.0);
+		}
+
+		// 1. Degenerate loop (mode == 1 with startLoopOffset == endLoopOffset) must terminate and match block
+		PCM pcmDegSample = new PCM();
+		PCM pcmDegBlock = new PCM();
+		pcmDegSample.initialize(1, SAMPLE_RATE);
+		pcmDegBlock.initialize(1, SAMPLE_RATE);
+		PCM.Sample degSample = new PCM.Sample(0, wave, SAMPLE_RATE, 1, 10, 10, 0.0);
+		for (int i = 0; i < 128; i++) {
+			pcmDegSample.notes[i] = new PCM.Note();
+			pcmDegSample.notes[i].sampleL = degSample;
+			pcmDegSample.notes[i].sampleR = null;
+			pcmDegBlock.notes[i] = new PCM.Note();
+			pcmDegBlock.notes[i].sampleL = degSample;
+			pcmDegBlock.notes[i].sampleR = null;
+		}
+		Module.Link pitch = new Module.Link(pcmDegSample, 1);
+		pitch.initializeBuffers(1, 48);
+		pitch.value[0] = 0.36f;
+		pitch.syncBlockFromValue(1, 48);
+		Module.Link gate = new Module.Link(pcmDegSample, 2);
+		gate.initializeBuffers(1, 48);
+		gate.value[0] = 1.0f;
+		gate.syncBlockFromValue(1, 48);
+
+		pcmDegSample.input1 = pitch;
+		pcmDegSample.mod1 = gate;
+		pcmDegBlock.input1 = pitch;
+		pcmDegBlock.mod1 = gate;
+		pcmDegSample.doEnvelope(0);
+		pcmDegBlock.doEnvelope(0);
+		pcmDegSample.doEnvelope(0);
+		pcmDegBlock.doEnvelope(0);
+
+		// Seed stale right-channel output before single-channel playback
+		pcmDegSample.output2.value[0] = 0.75f;
+		pcmDegBlock.output2.block[0][0] = 0.75f;
+		pcmDegBlock.output2.voiceSilent[0] = false;
+
+		float[] expectedL = new float[48];
+		float[] expectedR = new float[48];
+		for (int s = 0; s < 48; s++) {
+			pcmDegSample.doSynthesis(0, 0);
+			expectedL[s] = pcmDegSample.output1.value[0];
+			expectedR[s] = pcmDegSample.output2.value[0];
+		}
+		pcmDegBlock.doSynthesisBlock(0, 0, 48);
+		assertAudioMatches("PCM degenerate loop L", expectedL, pcmDegBlock.output1.block[0], DELTA);
+		assertAudioMatches("PCM single-channel cleared R", expectedR, pcmDegBlock.output2.block[0], DELTA);
+		assertEquals("Inactive right channel must be cleared to 0.0f", 0.0f, pcmDegSample.output2.value[0], 0.0f);
+		assertTrue("Inactive right channel block should be marked silent", pcmDegBlock.output2.voiceSilent[0]);
+	}
+
+	@Test
+	public void testPCMSamplePreExtractsShortBufferWithoutSynthesisAllocation() {
+		java.nio.ByteBuffer directBytes = java.nio.ByteBuffer.allocateDirect(64 * 2);
+		java.nio.ShortBuffer directShorts = directBytes.asShortBuffer();
+		assertFalse("Direct ShortBuffer should not have backing array", directShorts.hasArray());
+		for (int i = 0; i < 64; i++) {
+			directShorts.put((short) (i * 256));
+		}
+
+		PCM.Sample sample = new PCM.Sample(0, directShorts, null, SAMPLE_RATE, 0, 0, 63, 0.0, 0.0f, 0.0f, 1.0f, 1.0f);
+		short[] first = sample.getData();
+		short[] second = sample.getData();
+		assertNotNull(first);
+		assertEquals(64, first.length);
+		assertTrue("getData() should return pre-extracted array without reallocating", first == second);
+		for (int i = 0; i < 64; i++) {
+			assertEquals((short) (i * 256), first[i]);
+		}
+
+		// Shared pre-extracted array across multiple keys returns the exact same array instance
+		PCM.Sample keyA = new PCM.Sample(0, first, SAMPLE_RATE, 0, 0, 63, 0.0, 0.0f, 0.0f, 1.0f, 1.0f);
+		PCM.Sample keyB = new PCM.Sample(2, first, SAMPLE_RATE, 0, 0, 63, 0.0, 0.0f, 0.0f, 1.0f, 1.0f);
+		assertTrue("Multiple keys in a region should share one short[]", keyA.getData() == keyB.getData());
+	}
 }

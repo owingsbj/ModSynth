@@ -129,6 +129,12 @@ public class Operator extends Module {
 		envTime = new float[voices];
 		smoothEnvLevel = new float[voices];
 		oscOutput = new float[voices];
+		fmax = (float) max;
+		fmin = (float) min;
+		fattack = (float) attack;
+		fdecay = (float) decay;
+		fsustain = (float) sustain;
+		frelease = (float) release;
 		if (octaveCC == null) {
 			octaveCC = new CC();
 			pitchCC = new CC();
@@ -252,32 +258,39 @@ public class Operator extends Module {
 
 	@Override
 	public void doSynthesis(int startVoice, int endVoice) {
-		for (int voice = startVoice; voice <= endVoice; voice++) {
+		Link in1 = input1;
+		Link in2 = input2;
+		Link in3 = input3;
+		Link out1 = output1;
+		float[] wt = waveTable;
+		float fb = (float) feedback * 0.1f;
+		float range = fmax - fmin;
+		float minVal = fmin;
 
+		for (int voice = startVoice; voice <= endVoice; voice++) {
 			// Mix modulators
-			double modulation = 0.0;
-			if (input1 != null) {
-				modulation += input1.value[voice];
+			float modulation = fb * oscOutput[voice];
+			if (in1 != null) {
+				modulation += in1.value[voice];
 			}
-			if (input2 != null) {
-				modulation += input2.value[voice];
+			if (in2 != null) {
+				modulation += in2.value[voice];
 			}
-			if (input3 != null) {
-				modulation += input3.value[voice];
+			if (in3 != null) {
+				modulation += in3.value[voice];
 			}
-			modulation += feedback * oscOutput[voice] * 0.1;
 
 			// run oscillator
 			int new_phase = fp_phase1[voice] + fp_freq1[voice];
 			fp_phase1[voice] = new_phase;
-			int offset = (int) (modulation * 32767.0);
-			oscOutput[voice] = waveTable[((new_phase >> 16) + offset) & WAVE_MASK];
+			int offset = (int) (modulation * 32767.0f);
+			float osc = wt[((new_phase >> 16) + offset) & WAVE_MASK];
+			oscOutput[voice] = osc;
 
 			// scale w envelope and min/max
-			smoothEnvLevel[voice] = 0.9f * smoothEnvLevel[voice] + 0.1f * envLevel[voice];
-			float value = oscOutput[voice] * smoothEnvLevel[voice] * (fmax - fmin);
-			value += oscOutput[voice] * min;
-			output1.value[voice] = value;
+			float smEnv = 0.9f * smoothEnvLevel[voice] + 0.1f * envLevel[voice];
+			smoothEnvLevel[voice] = smEnv;
+			out1.value[voice] = osc * (smEnv * range + minVal);
 		}
 	}
 
@@ -288,7 +301,7 @@ public class Operator extends Module {
 		Link in3 = input3;
 		Link out1 = output1;
 		float[] wt = waveTable;
-		double fb = feedback * 0.1;
+		float fb = (float) feedback * 0.1f;
 		float range = fmax - fmin;
 		float minVal = fmin;
 
@@ -310,7 +323,7 @@ public class Operator extends Module {
 			int freq = fp_freq1[voice];
 			float osc = oscOutput[voice];
 
-			if (b1 == null && b2 == null && b3 == null && fb == 0.0) {
+			if (b1 == null && b2 == null && b3 == null && fb == 0.0f) {
 				for (int s = 0; s < blockSize; s++) {
 					phase += freq;
 					osc = wt[(phase >> 16) & WAVE_MASK];
@@ -319,7 +332,7 @@ public class Operator extends Module {
 				}
 			} else {
 				for (int s = 0; s < blockSize; s++) {
-					double modulation = fb * osc;
+					float modulation = fb * osc;
 					if (b1 != null) {
 						modulation += b1[s];
 					}
@@ -330,7 +343,7 @@ public class Operator extends Module {
 						modulation += b3[s];
 					}
 					phase += freq;
-					int offset = (int) (modulation * 32767.0);
+					int offset = (int) (modulation * 32767.0f);
 					osc = wt[((phase >> 16) + offset) & WAVE_MASK];
 					smEnv = 0.9f * smEnv + 0.1f * env;
 					out[s] = osc * (smEnv * range + minVal);

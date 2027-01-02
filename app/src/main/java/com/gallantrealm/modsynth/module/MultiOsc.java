@@ -79,44 +79,119 @@ public class MultiOsc extends Oscillator {
 
 	@Override
 	public void doSynthesis(int startVoice, int endVoice) {
-		for (int voice = startVoice; voice <= endVoice; voice++) {
-			int new_phase = fp_phase1[voice] + fp_freq1[voice];
-			int new_phase2 = fp_phase2[voice] + fp_freq2[voice];
-			int new_phase3 = fp_phase3[voice] + fp_freq3[voice];
-			int new_phase4 = fp_phase4[voice] + fp_freq4[voice];
-			int new_phase5 = fp_phase5[voice] + fp_freq5[voice];
-			fp_phase1[voice] = new_phase;
-			fp_phase2[voice] = new_phase2;
-			fp_phase3[voice] = new_phase3;
-			fp_phase4[voice] = new_phase4;
-			fp_phase5[voice] = new_phase5;
-			int w = waveOctave[voice];
-			if (mod1 != null && waveForm != WaveForm.PULSE_WAVE) {
-				int offset = (int) (modulation * mod1.value[voice] * 32767.0);
-				output1.value[voice] = newWaveTable[w][((new_phase >> 16) + offset) & WAVE_MASK] //
-						+ newWaveTable[w][((new_phase2 >> 16) + offset) & WAVE_MASK] //
-						+ newWaveTable[w][((new_phase3 >> 16) + offset) & WAVE_MASK] //
-						+ newWaveTable[w][((new_phase4 >> 16) + offset) & WAVE_MASK] //
-						+ newWaveTable[w][((new_phase5 >> 16) + offset) & WAVE_MASK];
-			} else {
-				output1.value[voice] = newWaveTable[w][(new_phase >> 16) & WAVE_MASK] //
-						+ newWaveTable[w][(new_phase2 >> 16) & WAVE_MASK] //
-						+ newWaveTable[w][(new_phase3 >> 16) & WAVE_MASK] //
-						+ newWaveTable[w][(new_phase4 >> 16) & WAVE_MASK] //
-						+ newWaveTable[w][(new_phase5 >> 16) & WAVE_MASK];
-			}
-			if (waveForm == WaveForm.PULSE_WAVE) {
-				int dduty = (int) (duty * WAVE_SIZE / 2.0);
-				if (mod1 != null) {
-					dduty += modulation * mod1.value[voice] * WAVE_SIZE / 4;
+		Link m1 = mod1;
+		Link out1 = output1;
+		boolean isPulse = (waveForm == WaveForm.PULSE_WAVE);
+		float fMod = (float) modulation;
+		float modScale = fMod * 32767.0f;
+		float dutyModScale = fMod * (WAVE_SIZE * 0.25f);
+		int baseDuty = (int) (duty * (WAVE_SIZE * 0.5));
+		float[][] waveTables = newWaveTable;
+
+		if (isPulse) {
+			if (m1 != null) {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					int p1 = fp_phase1[voice] + fp_freq1[voice];
+					int p2 = fp_phase2[voice] + fp_freq2[voice];
+					int p3 = fp_phase3[voice] + fp_freq3[voice];
+					int p4 = fp_phase4[voice] + fp_freq4[voice];
+					int p5 = fp_phase5[voice] + fp_freq5[voice];
+					fp_phase1[voice] = p1;
+					fp_phase2[voice] = p2;
+					fp_phase3[voice] = p3;
+					fp_phase4[voice] = p4;
+					fp_phase5[voice] = p5;
+					float[] table = waveTables[waveOctave[voice]];
+					int i1 = p1 >> 16;
+					int i2 = p2 >> 16;
+					int i3 = p3 >> 16;
+					int i4 = p4 >> 16;
+					int i5 = p5 >> 16;
+					int dduty = baseDuty + (int) (dutyModScale * m1.value[voice]);
+					float val = table[i1 & WAVE_MASK]
+							+ table[i2 & WAVE_MASK]
+							+ table[i3 & WAVE_MASK]
+							+ table[i4 & WAVE_MASK]
+							+ table[i5 & WAVE_MASK]
+							- (table[(i1 + dduty) & WAVE_MASK]
+							+ table[(i2 + dduty) & WAVE_MASK]
+							+ table[(i3 + dduty) & WAVE_MASK]
+							+ table[(i4 + dduty) & WAVE_MASK]
+							+ table[(i5 + dduty) & WAVE_MASK]);
+					out1.value[voice] = val * 0.2f;
 				}
-				output1.value[voice] -= (newWaveTable[w][((new_phase >> 16) + dduty) & WAVE_MASK] //
-						+ newWaveTable[w][((new_phase2 >> 16) + dduty) & WAVE_MASK] //
-						+ newWaveTable[w][((new_phase3 >> 16) + dduty) & WAVE_MASK] //
-						+ newWaveTable[w][((new_phase4 >> 16) + dduty) & WAVE_MASK] //
-						+ newWaveTable[w][((new_phase5 >> 16) + dduty) & WAVE_MASK]);
+			} else {
+				for (int voice = startVoice; voice <= endVoice; voice++) {
+					int p1 = fp_phase1[voice] + fp_freq1[voice];
+					int p2 = fp_phase2[voice] + fp_freq2[voice];
+					int p3 = fp_phase3[voice] + fp_freq3[voice];
+					int p4 = fp_phase4[voice] + fp_freq4[voice];
+					int p5 = fp_phase5[voice] + fp_freq5[voice];
+					fp_phase1[voice] = p1;
+					fp_phase2[voice] = p2;
+					fp_phase3[voice] = p3;
+					fp_phase4[voice] = p4;
+					fp_phase5[voice] = p5;
+					float[] table = waveTables[waveOctave[voice]];
+					int i1 = p1 >> 16;
+					int i2 = p2 >> 16;
+					int i3 = p3 >> 16;
+					int i4 = p4 >> 16;
+					int i5 = p5 >> 16;
+					float val = table[i1 & WAVE_MASK]
+							+ table[i2 & WAVE_MASK]
+							+ table[i3 & WAVE_MASK]
+							+ table[i4 & WAVE_MASK]
+							+ table[i5 & WAVE_MASK]
+							- (table[(i1 + baseDuty) & WAVE_MASK]
+							+ table[(i2 + baseDuty) & WAVE_MASK]
+							+ table[(i3 + baseDuty) & WAVE_MASK]
+							+ table[(i4 + baseDuty) & WAVE_MASK]
+							+ table[(i5 + baseDuty) & WAVE_MASK]);
+					out1.value[voice] = val * 0.2f;
+				}
 			}
-			output1.value[voice] *= 0.2;
+		} else if (m1 != null) {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				int p1 = fp_phase1[voice] + fp_freq1[voice];
+				int p2 = fp_phase2[voice] + fp_freq2[voice];
+				int p3 = fp_phase3[voice] + fp_freq3[voice];
+				int p4 = fp_phase4[voice] + fp_freq4[voice];
+				int p5 = fp_phase5[voice] + fp_freq5[voice];
+				fp_phase1[voice] = p1;
+				fp_phase2[voice] = p2;
+				fp_phase3[voice] = p3;
+				fp_phase4[voice] = p4;
+				fp_phase5[voice] = p5;
+				float[] table = waveTables[waveOctave[voice]];
+				int offset = (int) (modScale * m1.value[voice]);
+				float val = table[((p1 >> 16) + offset) & WAVE_MASK]
+						+ table[((p2 >> 16) + offset) & WAVE_MASK]
+						+ table[((p3 >> 16) + offset) & WAVE_MASK]
+						+ table[((p4 >> 16) + offset) & WAVE_MASK]
+						+ table[((p5 >> 16) + offset) & WAVE_MASK];
+				out1.value[voice] = val * 0.2f;
+			}
+		} else {
+			for (int voice = startVoice; voice <= endVoice; voice++) {
+				int p1 = fp_phase1[voice] + fp_freq1[voice];
+				int p2 = fp_phase2[voice] + fp_freq2[voice];
+				int p3 = fp_phase3[voice] + fp_freq3[voice];
+				int p4 = fp_phase4[voice] + fp_freq4[voice];
+				int p5 = fp_phase5[voice] + fp_freq5[voice];
+				fp_phase1[voice] = p1;
+				fp_phase2[voice] = p2;
+				fp_phase3[voice] = p3;
+				fp_phase4[voice] = p4;
+				fp_phase5[voice] = p5;
+				float[] table = waveTables[waveOctave[voice]];
+				float val = table[(p1 >> 16) & WAVE_MASK]
+						+ table[(p2 >> 16) & WAVE_MASK]
+						+ table[(p3 >> 16) & WAVE_MASK]
+						+ table[(p4 >> 16) & WAVE_MASK]
+						+ table[(p5 >> 16) & WAVE_MASK];
+				out1.value[voice] = val * 0.2f;
+			}
 		}
 	}
 
@@ -125,8 +200,10 @@ public class MultiOsc extends Oscillator {
 		Link m1 = mod1;
 		Link out1 = output1;
 		boolean isPulse = (waveForm == WaveForm.PULSE_WAVE);
-		double dMod = modulation;
-		int baseDuty = (int) (duty * WAVE_SIZE / 2.0);
+		float fMod = (float) modulation;
+		float modScale = fMod * 32767.0f;
+		float dutyModScale = fMod * (WAVE_SIZE * 0.25f);
+		int baseDuty = (int) (duty * (WAVE_SIZE * 0.5));
 		float[][] waveTables = newWaveTable;
 
 		for (int voice = startVoice; voice <= endVoice; voice++) {
@@ -157,7 +234,7 @@ public class MultiOsc extends Oscillator {
 						int i3 = p3 >> 16;
 						int i4 = p4 >> 16;
 						int i5 = p5 >> 16;
-						int dduty = baseDuty + (int) (dMod * mod[s] * WAVE_SIZE / 4);
+						int dduty = baseDuty + (int) (dutyModScale * mod[s]);
 						float val = table[i1 & WAVE_MASK]
 								+ table[i2 & WAVE_MASK]
 								+ table[i3 & WAVE_MASK]
@@ -203,7 +280,7 @@ public class MultiOsc extends Oscillator {
 					p3 += f3;
 					p4 += f4;
 					p5 += f5;
-					int offset = (int) (dMod * mod[s] * 32767.0);
+					int offset = (int) (modScale * mod[s]);
 					float val = table[((p1 >> 16) + offset) & WAVE_MASK]
 							+ table[((p2 >> 16) + offset) & WAVE_MASK]
 							+ table[((p3 >> 16) + offset) & WAVE_MASK]

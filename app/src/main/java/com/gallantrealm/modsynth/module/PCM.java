@@ -10,10 +10,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.ref.SoftReference;
-import java.nio.BufferUnderflowException;
 import java.nio.ShortBuffer;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import com.gallantrealm.modsynth.AssetLoader;
 import com.gallantrealm.modsynth.ClientModel;
@@ -83,12 +82,26 @@ public class PCM extends Module {
 		}
 	}
 
+	private static short[] extractShortArray(ShortBuffer buffer) {
+		if (buffer == null) {
+			return null;
+		}
+		if (buffer.hasArray() && buffer.arrayOffset() == 0 && buffer.limit() == buffer.array().length) {
+			return buffer.array();
+		}
+		buffer.rewind();
+		int len = buffer.remaining();
+		short[] array = new short[len];
+		if (len > 0) {
+			buffer.get(array);
+		}
+		return array;
+	}
+
 	public static class Sample {
 		public int noteOffset;
-		private short[] sarray;
-		private ShortBuffer sbuffer;
+		private final short[] sarray;
 		private ModelByteBuffer modelByteBuffer;
-		private SoftReference<short[]> softarray;
 		public int sampleRate;
 		public int mode;
 		public long startLoopOffset;
@@ -99,20 +112,11 @@ public class PCM extends Module {
 		public float sustain;
 		public float release;
 		public Sample(int noteOffset, short[] sarray, int sampleRate, int mode, long startLoopOffset, long endLoopOffset, double tune) {
+			this(noteOffset, sarray, sampleRate, mode, startLoopOffset, endLoopOffset, tune, 0.0f, 0.0f, 1.0f, 1000.0f);
+		}
+		public Sample(int noteOffset, short[] sarray, int sampleRate, int mode, long startLoopOffset, long endLoopOffset, double tune, float attack, float decay, float sustain, float release) {
 			this.noteOffset = noteOffset;
 			this.sarray = sarray;
-			this.sampleRate = sampleRate;
-			this.mode = mode;
-			this.startLoopOffset = startLoopOffset << 16;
-			this.endLoopOffset = endLoopOffset << 16;
-			this.tune = tune;
-			this.sustain = 1.0f;
-			this.release = 1000.0f;
-		}
-		public Sample(int noteOffset, ShortBuffer sbuffer, ModelByteBuffer modelByteBuffer, int sampleRate, int mode, long startLoopOffset, long endLoopOffset, double tune, float attack, float decay, float sustain, float release) {
-			this.noteOffset = noteOffset;
-			this.sbuffer = sbuffer;
-			this.modelByteBuffer = modelByteBuffer;
 			this.sampleRate = sampleRate;
 			this.mode = mode;
 			this.startLoopOffset = startLoopOffset << 16;
@@ -123,32 +127,12 @@ public class PCM extends Module {
 			this.sustain = sustain;
 			this.release = release;
 		}
+		public Sample(int noteOffset, ShortBuffer sbuffer, ModelByteBuffer modelByteBuffer, int sampleRate, int mode, long startLoopOffset, long endLoopOffset, double tune, float attack, float decay, float sustain, float release) {
+			this(noteOffset, extractShortArray(sbuffer), sampleRate, mode, startLoopOffset, endLoopOffset, tune, attack, decay, sustain, release);
+			this.modelByteBuffer = modelByteBuffer;
+		}
 		public short[] getData() {
-			if (sarray != null) {
-				return sarray;
-			} else {
-				if (sbuffer.hasArray()) {
-					return sbuffer.array();
-				} else {
-					if (softarray != null) {
-						short[] array = softarray.get();
-						if (array != null) {
-							return array;
-						}
-					}
-					sbuffer.rewind();
-					short[] array = new short[sbuffer.capacity()];
-					if (array.length > 0) {
-						try {
-							sbuffer.get(array);
-						} catch (BufferUnderflowException e) {
-							// happens sometimes
-						}
-					}
-					softarray = new SoftReference<short[]>(array);
-					return array;
-				}
-			}
+			return sarray;
 		}
 	}
 
@@ -227,6 +211,9 @@ public class PCM extends Module {
 		if (notes != null) {
 			try {
 				for (Note note : notes) {
+					if (note == null) {
+						continue;
+					}
 					if (note.sampleL != null && note.sampleL.modelByteBuffer != null) {
 						try {
 							note.sampleL.modelByteBuffer.unload();
@@ -307,117 +294,133 @@ public class PCM extends Module {
 				}
 				List<SF2LayerRegion> regions = layer.getRegions();
 				System.out.println("Layer has " + regions.size() + " regions.");
-				for (SF2LayerRegion region : regions) {
-					SF2Sample sample = region.getSample();
-					int originalKey = sample.getOriginalPitch() > 127 ? 60 : sample.getOriginalPitch();
-					int startLoopOffset = (int) sample.getStartLoop();
-					int endLoopOffset = (int) sample.getEndLoop();
-					int startKey = 0;
-					int endKey = 127;
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_OVERRIDINGROOTKEY)) {
-						originalKey = region.getGenerators().get(SF2LayerRegion.GENERATOR_OVERRIDINGROOTKEY);
-						// region.getGenerators().remove(SF2LayerRegion.GENERATOR_OVERRIDINGROOTKEY);
-					}
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_KEYRANGE)) {
-						startKey = (region.getGenerators().get(SF2LayerRegion.GENERATOR_KEYRANGE) & 0xFF00) >> 8;
-						endKey = (region.getGenerators().get(SF2LayerRegion.GENERATOR_KEYRANGE) & 0xFF);
-						if (startKey > endKey) {
-							int t = endKey;
-							endKey = startKey;
-							startKey = t;
+				IdentityHashMap<ModelByteBuffer, short[]> loadedBuffers = new IdentityHashMap<>();
+				try {
+					for (SF2LayerRegion region : regions) {
+						SF2Sample sample = region.getSample();
+						int originalKey = sample.getOriginalPitch() > 127 ? 60 : sample.getOriginalPitch();
+						int startLoopOffset = (int) sample.getStartLoop();
+						int endLoopOffset = (int) sample.getEndLoop();
+						int startKey = 0;
+						int endKey = 127;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_OVERRIDINGROOTKEY)) {
+							originalKey = region.getGenerators().get(SF2LayerRegion.GENERATOR_OVERRIDINGROOTKEY);
+							// region.getGenerators().remove(SF2LayerRegion.GENERATOR_OVERRIDINGROOTKEY);
 						}
-						// region.getGenerators().remove(SF2LayerRegion.GENERATOR_KEYRANGE);
-					}
-					int pan = 0;
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_PAN)) {
-						pan = region.getGenerators().get(SF2LayerRegion.GENERATOR_PAN);
-						// region.getGenerators().remove(SF2LayerRegion.GENERATOR_PAN);
-					}
-					double tune = 0.0;
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_COARSETUNE)) {
-						tune += region.getGenerators().get(SF2LayerRegion.GENERATOR_COARSETUNE) / 12.0;
-						// region.getGenerators().remove(SF2LayerRegion.GENERATOR_COARSETUNE);
-					}
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_FINETUNE)) {
-						tune += region.getGenerators().get(SF2LayerRegion.GENERATOR_FINETUNE) / 12.0 / 100.0;
-						// region.getGenerators().remove(SF2LayerRegion.GENERATOR_FINETUNE);
-					}
-					int mode = 0;
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_SAMPLEMODES)) {
-						mode = region.getGenerators().get(SF2LayerRegion.GENERATOR_SAMPLEMODES) & 0x01; // only last 2 bits used, last bit indicates loop
-//						region.getGenerators().remove(SF2LayerRegion.GENERATOR_SAMPLEMODES);
-					} else {
-						if (globalRegion != null) {
-							if (globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_SAMPLEMODES)) {
-								mode = globalRegion.getGenerators().get(SF2Region.GENERATOR_SAMPLEMODES) & 0x01;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_KEYRANGE)) {
+							startKey = (region.getGenerators().get(SF2LayerRegion.GENERATOR_KEYRANGE) & 0xFF00) >> 8;
+							endKey = (region.getGenerators().get(SF2LayerRegion.GENERATOR_KEYRANGE) & 0xFF);
+							if (startKey > endKey) {
+								int t = endKey;
+								endKey = startKey;
+								startKey = t;
 							}
+							// region.getGenerators().remove(SF2LayerRegion.GENERATOR_KEYRANGE);
 						}
-					}
-					float attack = 0;
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_ATTACKVOLENV)) {
-						attack = region.getGenerators().get(SF2LayerRegion.GENERATOR_ATTACKVOLENV);
-					} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_ATTACKVOLENV)) {
-						attack = globalRegion.getGenerators().get(SF2Region.GENERATOR_ATTACKVOLENV);
-					}
-					attack = (float) Math.pow(2, attack / 1200);
-					float decay = 0;
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_DECAYVOLENV)) {
-						decay = region.getGenerators().get(SF2LayerRegion.GENERATOR_DECAYVOLENV);
-					} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_DECAYVOLENV)) {
-						decay = globalRegion.getGenerators().get(SF2Region.GENERATOR_DECAYVOLENV);
-					}
-					decay = (float) Math.pow(2, decay / 1200);
-					float sustain = 0;
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_SUSTAINVOLENV)) {
-						sustain = 1 - region.getGenerators().get(SF2LayerRegion.GENERATOR_SUSTAINVOLENV) / 1000.0f;
-					} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_SUSTAINVOLENV)) {
-						sustain = 1 - globalRegion.getGenerators().get(SF2Region.GENERATOR_SUSTAINVOLENV) / 1000.0f;
-					}
-					float release = 0;
-					if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_RELEASEVOLENV)) {
-						release = region.getGenerators().get(SF2LayerRegion.GENERATOR_RELEASEVOLENV);
-					} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_RELEASEVOLENV)) {
-						release = globalRegion.getGenerators().get(SF2Region.GENERATOR_RELEASEVOLENV);
-					}
-					release = (float) Math.pow(2, release / 1200);
-					if (startKey >= 0) {
-						if (sample.getFormat().getEncoding() == jp.kshoji.javax.sound.sampled.AudioFormat.Encoding.PCM_SIGNED) {
-							try {
-								ModelByteBuffer modelByteBuffer = sample.getDataBuffer();
-								ArrayList<ModelByteBuffer> modelByteBuffers = new ArrayList<ModelByteBuffer>();
-								modelByteBuffers.add(modelByteBuffer);
-								ModelByteBuffer.loadAll(modelByteBuffers);
-								ShortBuffer buffer = modelByteBuffer.asShortBuffer();
-								int rate = (int) sample.getFormat().getSampleRate();
-								String name = sample.getName();
-								System.out.println("    Sample " + name + " originalKey " + originalKey + " rate " + rate + " length " + buffer.capacity() + " mode " + mode + " loop " + startLoopOffset + "-" + endLoopOffset + " pan " + pan
-										+ " keys " + startKey + "-" + endKey + " detune " + tune + " attack " + attack + " decay " + decay + " sustain " + sustain + " release " + release);
-								if (sample.getPitchCorrection() != 0) {
-									System.out.println("      has pitch correction of " + sample.getPitchCorrection());
-								}
-								for (int key = startKey; key <= endKey; key++) {
-									int offset = key - originalKey;
-									if (notes[key] == null) {
-										notes[key] = new Note();
-									}
-									Sample s = new Sample(offset, buffer, modelByteBuffer, rate, mode, startLoopOffset, endLoopOffset, tune, attack, decay, sustain, release);
-									if (pan < 0) {
-										notes[key].sampleL = s;
-									} else if (pan > 0) {
-										notes[key].sampleR = s;
-									} else {
-										notes[key].sampleL = s;
-										notes[key].sampleR = s;
-									}
-
-									// TODO handle different velocity samples
-
-								}
-							} catch (Exception e) {
-								e.printStackTrace();
-							}
+						int pan = 0;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_PAN)) {
+							pan = region.getGenerators().get(SF2LayerRegion.GENERATOR_PAN);
+							// region.getGenerators().remove(SF2LayerRegion.GENERATOR_PAN);
+						}
+						double tune = 0.0;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_COARSETUNE)) {
+							tune += region.getGenerators().get(SF2LayerRegion.GENERATOR_COARSETUNE) / 12.0;
+							// region.getGenerators().remove(SF2LayerRegion.GENERATOR_COARSETUNE);
+						}
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_FINETUNE)) {
+							tune += region.getGenerators().get(SF2LayerRegion.GENERATOR_FINETUNE) / 12.0 / 100.0;
+							// region.getGenerators().remove(SF2LayerRegion.GENERATOR_FINETUNE);
+						}
+						int mode = 0;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_SAMPLEMODES)) {
+							mode = region.getGenerators().get(SF2LayerRegion.GENERATOR_SAMPLEMODES) & 0x01; // only last 2 bits used, last bit indicates loop
+//							region.getGenerators().remove(SF2LayerRegion.GENERATOR_SAMPLEMODES);
 						} else {
-							throw new Exception("Encoding not supported: " + sample.getFormat().getEncoding());
+							if (globalRegion != null) {
+								if (globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_SAMPLEMODES)) {
+									mode = globalRegion.getGenerators().get(SF2Region.GENERATOR_SAMPLEMODES) & 0x01;
+								}
+							}
+						}
+						float attack = 0;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_ATTACKVOLENV)) {
+							attack = region.getGenerators().get(SF2LayerRegion.GENERATOR_ATTACKVOLENV);
+						} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_ATTACKVOLENV)) {
+							attack = globalRegion.getGenerators().get(SF2Region.GENERATOR_ATTACKVOLENV);
+						}
+						attack = (float) Math.pow(2, attack / 1200);
+						float decay = 0;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_DECAYVOLENV)) {
+							decay = region.getGenerators().get(SF2LayerRegion.GENERATOR_DECAYVOLENV);
+						} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_DECAYVOLENV)) {
+							decay = globalRegion.getGenerators().get(SF2Region.GENERATOR_DECAYVOLENV);
+						}
+						decay = (float) Math.pow(2, decay / 1200);
+						float sustain = 0;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_SUSTAINVOLENV)) {
+							sustain = 1 - region.getGenerators().get(SF2LayerRegion.GENERATOR_SUSTAINVOLENV) / 1000.0f;
+						} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_SUSTAINVOLENV)) {
+							sustain = 1 - globalRegion.getGenerators().get(SF2Region.GENERATOR_SUSTAINVOLENV) / 1000.0f;
+						}
+						float release = 0;
+						if (region.getGenerators().containsKey(SF2LayerRegion.GENERATOR_RELEASEVOLENV)) {
+							release = region.getGenerators().get(SF2LayerRegion.GENERATOR_RELEASEVOLENV);
+						} else if (globalRegion != null && globalRegion.getGenerators().containsKey(SF2Region.GENERATOR_RELEASEVOLENV)) {
+							release = globalRegion.getGenerators().get(SF2Region.GENERATOR_RELEASEVOLENV);
+						}
+						release = (float) Math.pow(2, release / 1200);
+						if (startKey >= 0) {
+							if (sample.getFormat().getEncoding() == jp.kshoji.javax.sound.sampled.AudioFormat.Encoding.PCM_SIGNED) {
+								try {
+									ModelByteBuffer modelByteBuffer = sample.getDataBuffer();
+									short[] data = loadedBuffers.get(modelByteBuffer);
+									if (data == null) {
+										ArrayList<ModelByteBuffer> modelByteBuffers = new ArrayList<ModelByteBuffer>();
+										modelByteBuffers.add(modelByteBuffer);
+										ModelByteBuffer.loadAll(modelByteBuffers);
+										ShortBuffer buffer = modelByteBuffer.asShortBuffer();
+										data = extractShortArray(buffer);
+										loadedBuffers.put(modelByteBuffer, data);
+									}
+									int rate = (int) sample.getFormat().getSampleRate();
+									String name = sample.getName();
+									System.out.println("    Sample " + name + " originalKey " + originalKey + " rate " + rate + " length " + (data != null ? data.length : 0) + " mode " + mode + " loop " + startLoopOffset + "-" + endLoopOffset + " pan " + pan
+											+ " keys " + startKey + "-" + endKey + " detune " + tune + " attack " + attack + " decay " + decay + " sustain " + sustain + " release " + release);
+									if (sample.getPitchCorrection() != 0) {
+										System.out.println("      has pitch correction of " + sample.getPitchCorrection());
+									}
+									for (int key = startKey; key <= endKey; key++) {
+										int offset = key - originalKey;
+										if (notes[key] == null) {
+											notes[key] = new Note();
+										}
+										Sample s = new Sample(offset, data, rate, mode, startLoopOffset, endLoopOffset, tune, attack, decay, sustain, release);
+										if (pan < 0) {
+											notes[key].sampleL = s;
+										} else if (pan > 0) {
+											notes[key].sampleR = s;
+										} else {
+											notes[key].sampleL = s;
+											notes[key].sampleR = s;
+										}
+
+										// TODO handle different velocity samples
+
+									}
+								} catch (Exception e) {
+									e.printStackTrace();
+								}
+							} else {
+								throw new Exception("Encoding not supported: " + sample.getFormat().getEncoding());
+							}
+						}
+					}
+				} finally {
+					for (ModelByteBuffer mbb : loadedBuffers.keySet()) {
+						try {
+							mbb.unload();
+						} catch (Throwable e) {
+							// this fails on more recent Android versions, so ignore
 						}
 					}
 				}
@@ -538,58 +541,70 @@ public class PCM extends Module {
 		}
 	}
 
+	private static final float INV_32767 = 1.0f / 32767.0f;
+	private static final float INV_65536 = 1.0f / 65536.0f;
+
 	@Override
 	public void doSynthesis(int startVoice, int endVoice) {
+		Link out1 = output1;
+		Link out2 = output2;
 		for (int voice = startVoice; voice <= endVoice; voice++) {
-			long newPhaseL = fp_phaseL[voice] + fp_freqL[voice];
-			long newPhaseR = fp_phaseR[voice] + fp_freqR[voice];
-			fp_phaseL[voice] = newPhaseL;
-			fp_phaseR[voice] = newPhaseR;
+			long phaseL = fp_phaseL[voice] + fp_freqL[voice];
+			long phaseR = fp_phaseR[voice] + fp_freqR[voice];
 			Sample sampleL = voiceSampleL[voice];
 			Sample sampleR = voiceSampleR[voice];
 			if (playing[voice]) {
-				if (sampleL != null) {
-					short[] arrayL = voiceArrayL[voice];
+				float volScale = volume[voice] * INV_32767;
+				short[] arrayL = voiceArrayL[voice];
+				if (sampleL != null && arrayL != null) {
 					if (sampleL.mode == 1) { // loop
-						while (fp_phaseL[voice] >= sampleL.endLoopOffset) {
-							fp_phaseL[voice] = fp_phaseL[voice] - (sampleL.endLoopOffset - sampleL.startLoopOffset);
+						long loopLenL = sampleL.endLoopOffset - sampleL.startLoopOffset;
+						if (loopLenL > 0) {
+							while (phaseL >= sampleL.endLoopOffset) {
+								phaseL -= loopLenL;
+							}
 						}
 					}
-					int indexL = (int) (fp_phaseL[voice] >> 16) & 0x7FFFFFFF;
+					int indexL = (int) (phaseL >> 16) & 0x7FFFFFFF;
 					if (indexL < arrayL.length - 1) {
 						// choose two points on sample and obtain weighted average to anti-alias
-						float v1 = arrayL[indexL] / 32767.0f * volume[voice];
-						float v2 = arrayL[indexL + 1] / 32767.0f * volume[voice];
-						float weight = (fp_phaseL[voice] & 0xFFFF) / 65536.0f;
-						output1.value[voice] = (1.0f - weight) * v1 + weight * v2;
+						float weight = (phaseL & 0xFFFF) * INV_65536;
+						out1.value[voice] = ((1.0f - weight) * arrayL[indexL] + weight * arrayL[indexL + 1]) * volScale;
 					} else {
 						playing[voice] = false;
-						output1.value[voice] = 0.0f;
+						out1.value[voice] = 0.0f;
 					}
+				} else {
+					out1.value[voice] = 0.0f;
 				}
-				if (sampleR != null) {
-					short[] arrayR = voiceArrayR[voice];
+				short[] arrayR = voiceArrayR[voice];
+				if (sampleR != null && arrayR != null) {
 					if (sampleR.mode == 1) { // loop
-						while (fp_phaseR[voice] >= sampleR.endLoopOffset) {
-							fp_phaseR[voice] = fp_phaseR[voice] - (sampleR.endLoopOffset - sampleR.startLoopOffset);
+						long loopLenR = sampleR.endLoopOffset - sampleR.startLoopOffset;
+						if (loopLenR > 0) {
+							while (phaseR >= sampleR.endLoopOffset) {
+								phaseR -= loopLenR;
+							}
 						}
 					}
-					int indexR = (int) (fp_phaseR[voice] >> 16) & 0x7FFFFFFF;
+					int indexR = (int) (phaseR >> 16) & 0x7FFFFFFF;
 					if (indexR < arrayR.length - 1) {
 						// choose two points on sample and obtain weighted average to anti-alias
-						float v1 = arrayR[indexR] / 32767.0f * volume[voice];
-						float v2 = arrayR[indexR + 1] / 32767.0f * volume[voice];
-						float weight = (fp_phaseR[voice] & 0xFFFF) / 65536.0f;
-						output2.value[voice] = (1.0f - weight) * v1 + weight * v2;
+						float weight = (phaseR & 0xFFFF) * INV_65536;
+						out2.value[voice] = ((1.0f - weight) * arrayR[indexR] + weight * arrayR[indexR + 1]) * volScale;
 					} else {
 						playing[voice] = false;
-						output2.value[voice] = 0.0f;
+						out2.value[voice] = 0.0f;
 					}
+				} else {
+					out2.value[voice] = 0.0f;
 				}
 			} else {
-				output1.value[voice] = 0.0f;
-				output2.value[voice] = 0.0f;
+				out1.value[voice] = 0.0f;
+				out2.value[voice] = 0.0f;
 			}
+			fp_phaseL[voice] = phaseL;
+			fp_phaseR[voice] = phaseR;
 		}
 	}
 
@@ -597,8 +612,6 @@ public class PCM extends Module {
 	public void doSynthesisBlock(int startVoice, int endVoice, int blockSize) {
 		Link out1 = output1;
 		Link out2 = output2;
-		final float inv32767 = 1.0f / 32767.0f;
-		final float inv65536 = 1.0f / 65536.0f;
 
 		for (int voice = startVoice; voice <= endVoice; voice++) {
 			if (!playing[voice]) {
@@ -616,7 +629,7 @@ public class PCM extends Module {
 			long phaseR = fp_phaseR[voice];
 			long freqL = fp_freqL[voice];
 			long freqR = fp_freqR[voice];
-			float volScale = volume[voice] * inv32767;
+			float volScale = volume[voice] * INV_32767;
 			boolean isPlaying = true;
 			float[] outL = out1.block[voice];
 			float[] outR = out2.block[voice];
@@ -644,7 +657,7 @@ public class PCM extends Module {
 						}
 						int indexL = (int) (phaseL >> 16) & 0x7FFFFFFF;
 						if (indexL < maxIdxL) {
-							float w = (phaseL & 0xFFFF) * inv65536;
+							float w = (phaseL & 0xFFFF) * INV_65536;
 							outL[s] = ((1.0f - w) * arrayL[indexL] + w * arrayL[indexL + 1]) * volScale;
 						} else {
 							isPlaying = false;
@@ -657,7 +670,7 @@ public class PCM extends Module {
 						}
 						int indexR = (int) (phaseR >> 16) & 0x7FFFFFFF;
 						if (indexR < maxIdxR) {
-							float w = (phaseR & 0xFFFF) * inv65536;
+							float w = (phaseR & 0xFFFF) * INV_65536;
 							outR[s] = ((1.0f - w) * arrayR[indexR] + w * arrayR[indexR + 1]) * volScale;
 						} else {
 							isPlaying = false;
@@ -685,7 +698,7 @@ public class PCM extends Module {
 						}
 						int indexL = (int) (phaseL >> 16) & 0x7FFFFFFF;
 						if (indexL < maxIdxL) {
-							float w = (phaseL & 0xFFFF) * inv65536;
+							float w = (phaseL & 0xFFFF) * INV_65536;
 							outL[s] = ((1.0f - w) * arrayL[indexL] + w * arrayL[indexL + 1]) * volScale;
 						} else {
 							isPlaying = false;
@@ -713,7 +726,7 @@ public class PCM extends Module {
 						}
 						int indexR = (int) (phaseR >> 16) & 0x7FFFFFFF;
 						if (indexR < maxIdxR) {
-							float w = (phaseR & 0xFFFF) * inv65536;
+							float w = (phaseR & 0xFFFF) * INV_65536;
 							outR[s] = ((1.0f - w) * arrayR[indexR] + w * arrayR[indexR + 1]) * volScale;
 						} else {
 							isPlaying = false;

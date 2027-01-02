@@ -227,6 +227,13 @@ public abstract class Module implements Serializable {
 		return 1;
 	}
 
+	/**
+	 * Pre-allocates per-voice buffers needed for up to {@code activeVoices} voices
+	 * off the audio rendering thread.
+	 */
+	public void prepareVoices(int activeVoices) {
+	}
+
 	public static int getBlockSize(int sampleRate) {
 		return (sampleRate > 0) ? Math.max(1, sampleRate / Instrument.ENVELOPE_RATE) : 1;
 	}
