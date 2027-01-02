@@ -129,6 +129,14 @@ public class Operator extends Module {
 		envTime = new float[voices];
 		smoothEnvLevel = new float[voices];
 		oscOutput = new float[voices];
+		lastPitch = new float[voices];
+		lastMod2 = new float[voices];
+		cachedKeyfactor = new float[voices];
+		for (int v = 0; v < voices; v++) {
+			lastPitch[v] = Float.NaN;
+			lastMod2[v] = Float.NaN;
+			cachedKeyfactor[v] = 1.0f;
+		}
 		fmax = (float) max;
 		fmin = (float) min;
 		fattack = (float) attack;
@@ -157,27 +165,38 @@ public class Operator extends Module {
 	public static final float ASYM_WEIGHT = Instrument.ENVELOPE_RATE * 5.0f;
 
 	private transient float fmax, fmin, fattack, fdecay, fsustain, frelease;
+	private transient float[] lastPitch;
+	private transient float[] lastMod2;
+	private transient float[] cachedKeyfactor;
 
 	@Override
 	public void doEnvelope(int voice) {
-		fmax = (float) max;
-		fmin = (float) min;
-		fattack = (float) attack;
-		fdecay = (float) decay;
-		fsustain = (float) sustain;
-		frelease = (float) release;
+		if (voice == 0) {
+			fmax = (float) max;
+			fmin = (float) min;
+			fattack = (float) attack;
+			fdecay = (float) decay;
+			fsustain = (float) sustain;
+			frelease = (float) release;
+		}
 
 		// oscillator
-		float mod2value = (mod2 != null) ? mod2.value[voice] : 0;
-		float frequency = (float) Math.pow(2, octave + pitch / 12.0 + detune / 12.0 / 100.0) * pitchToFrequency(mod2value);
-		fp_freq1[voice] = (int) (wavesizeDivSamplerate * frequency * K64);
+		float mod2value = (mod2 != null) ? mod2.value[voice] : 0.0f;
+		float newPitch = (float) ((octave * 12 + pitch + detune / 100.0) / NOTES_PER_VOLT) + mod2value;
+		if (newPitch != lastPitch[voice]) {
+			lastPitch[voice] = newPitch;
+			float frequency = pitchToFrequency(newPitch);
+			fp_freq1[voice] = (int) (wavesizeDivSamplerate * frequency * K64);
+		}
 
 		// envelope
-		float keyfactor;
+		float keyfactor = 1.0f;
 		if (keyScale) {
-			keyfactor = 1.0f - (float) Math.min(1.0, Math.sqrt(mod2value * 0.9f));
-		} else {
-			keyfactor = 1.0f;
+			if (mod2value != lastMod2[voice]) {
+				lastMod2[voice] = mod2value;
+				cachedKeyfactor[voice] = 1.0f - (float) Math.min(1.0, Math.sqrt(mod2value * 0.9f));
+			}
+			keyfactor = cachedKeyfactor[voice];
 		}
 		float gate = 0.0f;
 		if (mod1 != null) {

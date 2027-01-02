@@ -373,8 +373,11 @@ public abstract class Module implements Serializable {
 		return (float)Math.pow(2, note / 12) * C0;
 	}
 
+	private static final float INV_LN2 = (float) (1.0 / Math.log(2.0));
+	private static final float INV_C0 = 1.0f / C0;
+
 	public final float frequencyToPitch(float frequency) {
-		float note = 12 * (float)Math.log(frequency / C0) / (float)Math.log(2);
+		float note = 12.0f * (float) Math.log(frequency * INV_C0) * INV_LN2;
 		return note / NOTES_PER_VOLT;
 	}
 	

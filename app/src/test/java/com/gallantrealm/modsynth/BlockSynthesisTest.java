@@ -2773,4 +2773,203 @@ public class BlockSynthesisTest {
 		PCM.Sample keyB = new PCM.Sample(2, first, SAMPLE_RATE, 0, 0, 63, 0.0, 0.0f, 0.0f, 1.0f, 1.0f);
 		assertTrue("Multiple keys in a region should share one short[]", keyA.getData() == keyB.getData());
 	}
+
+	@Test
+	public void testDoEnvelopeMathCachingAndPitchParity() throws Exception {
+		// 1. Oscillator: pitch/octave/weight parity below Nyquist, above Nyquist, and below C0
+		Oscillator osc = new Oscillator();
+		osc.initialize(1, SAMPLE_RATE);
+		Module.Link pitchIn = new Module.Link(osc, 0);
+		pitchIn.initializeBuffers(1, 1);
+		osc.input1 = pitchIn;
+
+		java.lang.reflect.Field fOscFreq = Oscillator.class.getDeclaredField("fp_freq1");
+		java.lang.reflect.Field fOscOct = Oscillator.class.getDeclaredField("waveOctave");
+		java.lang.reflect.Field fOscWt = Oscillator.class.getDeclaredField("waveOctaveWeight");
+		java.lang.reflect.Field fWaveSize = Oscillator.class.getDeclaredField("WAVE_SIZE");
+		java.lang.reflect.Field fMaxOctave = Oscillator.class.getDeclaredField("MAX_OCTAVE");
+		fOscFreq.setAccessible(true);
+		fOscOct.setAccessible(true);
+		fOscWt.setAccessible(true);
+		fWaveSize.setAccessible(true);
+		fMaxOctave.setAccessible(true);
+		int[] oscFreq = (int[]) fOscFreq.get(osc);
+		int[] oscOct = (int[]) fOscOct.get(osc);
+		float[] oscWt = (float[]) fOscWt.get(osc);
+		int waveSize = fWaveSize.getInt(null);
+		int maxOctave = fMaxOctave.getInt(null);
+
+		float[] testPitches = { -0.2f, 0.0f, 0.12f, 0.24f, 0.36f, 0.48f, 0.555f, 0.96f, 1.5f };
+		double wsDivSr = (double) waveSize / (double) SAMPLE_RATE;
+		for (float p : testPitches) {
+			pitchIn.value[0] = p;
+			osc.doEnvelope(0);
+			float expectedFreq = Math.max(0.0f, Math.min(osc.pitchToFrequency(p), SAMPLE_RATE / 2.0f));
+			int expectedFpFreq = (int) (wsDivSr * expectedFreq * 65536.0);
+			float expectedOctPos = osc.frequencyToPitch(expectedFreq) * Module.NOTES_PER_VOLT / 12.0f;
+			int expectedOct = (int) Math.max(0.0f, Math.min(maxOctave - 1, expectedOctPos));
+			float expectedWt = (expectedOct >= maxOctave - 1) ? 0.0f : (Math.max(0.0f, expectedOctPos) - expectedOct);
+			assertEquals("Osc freq mismatch for p=" + p, expectedFpFreq, oscFreq[0]);
+			assertEquals("Osc octave mismatch for p=" + p, expectedOct, oscOct[0]);
+			assertEquals("Osc weight mismatch for p=" + p, expectedWt, oscWt[0], 1e-4f);
+		}
+
+		// Low sample rate Nyquist clamping exercises nyquistOctavePos < MAX_OCTAVE - 1 with fractional weight
+		int lowSr = 8000;
+		Oscillator oscLow = new Oscillator();
+		oscLow.initialize(1, lowSr);
+		Module.Link lowPitchIn = new Module.Link(oscLow, 0);
+		lowPitchIn.initializeBuffers(1, 1);
+		lowPitchIn.value[0] = 1.2f; // well above 4000 Hz Nyquist
+		oscLow.input1 = lowPitchIn;
+		oscLow.doEnvelope(0);
+		float lowNyquistOctPos = oscLow.frequencyToPitch(lowSr * 0.5f) * Module.NOTES_PER_VOLT / 12.0f;
+		int expectedLowOct = (int) lowNyquistOctPos;
+		float expectedLowWt = lowNyquistOctPos - expectedLowOct;
+		assertTrue("Low-rate Nyquist octave should be below MAX_OCTAVE - 1", expectedLowOct < maxOctave - 1);
+		assertEquals("Low-rate Nyquist octave mismatch", expectedLowOct, ((int[]) fOscOct.get(oscLow))[0]);
+		assertEquals("Low-rate Nyquist weight mismatch", expectedLowWt, ((float[]) fOscWt.get(oscLow))[0], 1e-4f);
+
+		// 2. MultiOsc: cached chorus ratios and waveOctave match direct formulas across voices and chorusWidth changes
+		MultiOsc mo = new MultiOsc();
+		mo.octave = 4;
+		mo.pitch = 3;
+		mo.detune = 7;
+		mo.chorusWidth = 2.0;
+		mo.initialize(2, SAMPLE_RATE);
+		Module.Link moIn = new Module.Link(mo, 0);
+		moIn.initializeBuffers(2, 1);
+		moIn.value[0] = 0.12f;
+		moIn.value[1] = 0.36f;
+		mo.input1 = moIn;
+		mo.doEnvelope(0);
+		mo.doEnvelope(1);
+
+		java.lang.reflect.Field fM1 = Oscillator.class.getDeclaredField("fp_freq1");
+		java.lang.reflect.Field fM2 = MultiOsc.class.getDeclaredField("fp_freq2");
+		java.lang.reflect.Field fM3 = MultiOsc.class.getDeclaredField("fp_freq3");
+		java.lang.reflect.Field fM4 = MultiOsc.class.getDeclaredField("fp_freq4");
+		java.lang.reflect.Field fM5 = MultiOsc.class.getDeclaredField("fp_freq5");
+		fM1.setAccessible(true);
+		fM2.setAccessible(true);
+		fM3.setAccessible(true);
+		fM4.setAccessible(true);
+		fM5.setAccessible(true);
+
+		for (int v = 0; v < 2; v++) {
+			float fBase = mo.pitchToFrequency(moIn.value[v]);
+			double baseExp = mo.octave + mo.pitch / 12.0;
+			int e1 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + mo.detune / 1200.0) * fBase) * 65536.0);
+			int e2 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + (mo.detune - 5.0 * mo.chorusWidth) / 1200.0) * fBase) * 65536.0);
+			int e3 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + (mo.detune + 7.0 * mo.chorusWidth) / 1200.0) * fBase) * 65536.0);
+			int e4 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + (mo.detune - 11.0 * mo.chorusWidth) / 1200.0) * fBase) * 65536.0);
+			int e5 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + (mo.detune + 13.0 * mo.chorusWidth) / 1200.0) * fBase) * 65536.0);
+			int a1 = ((int[]) fM1.get(mo))[v];
+			int a2 = ((int[]) fM2.get(mo))[v];
+			int a3 = ((int[]) fM3.get(mo))[v];
+			int a4 = ((int[]) fM4.get(mo))[v];
+			int a5 = ((int[]) fM5.get(mo))[v];
+			assertEquals("MultiOsc fp_freq1 v=" + v, e1, a1, Math.max(2, e1 * 1e-5));
+			assertEquals("MultiOsc fp_freq2 v=" + v, e2, a2, Math.max(2, e2 * 1e-5));
+			assertEquals("MultiOsc fp_freq3 v=" + v, e3, a3, Math.max(2, e3 * 1e-5));
+			assertEquals("MultiOsc fp_freq4 v=" + v, e4, a4, Math.max(2, e4 * 1e-5));
+			assertEquals("MultiOsc fp_freq5 v=" + v, e5, a5, Math.max(2, e5 * 1e-5));
+		}
+		mo.chorusWidth = 5.0;
+		mo.doEnvelope(0);
+		mo.doEnvelope(1);
+		for (int v = 0; v < 2; v++) {
+			float fBase = mo.pitchToFrequency(moIn.value[v]);
+			double baseExp = mo.octave + mo.pitch / 12.0;
+			int e2 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + (mo.detune - 5.0 * mo.chorusWidth) / 1200.0) * fBase) * 65536.0);
+			int e3 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + (mo.detune + 7.0 * mo.chorusWidth) / 1200.0) * fBase) * 65536.0);
+			int e4 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + (mo.detune - 11.0 * mo.chorusWidth) / 1200.0) * fBase) * 65536.0);
+			int e5 = (int) (wsDivSr * (float) (Math.pow(2, baseExp + (mo.detune + 13.0 * mo.chorusWidth) / 1200.0) * fBase) * 65536.0);
+			assertEquals("MultiOsc updated fp_freq2 v=" + v, e2, ((int[]) fM2.get(mo))[v], Math.max(2, e2 * 1e-5));
+			assertEquals("MultiOsc updated fp_freq3 v=" + v, e3, ((int[]) fM3.get(mo))[v], Math.max(2, e3 * 1e-5));
+			assertEquals("MultiOsc updated fp_freq4 v=" + v, e4, ((int[]) fM4.get(mo))[v], Math.max(2, e4 * 1e-5));
+			assertEquals("MultiOsc updated fp_freq5 v=" + v, e5, ((int[]) fM5.get(mo))[v], Math.max(2, e5 * 1e-5));
+		}
+
+		// Exact C-note octaves in MultiOsc must not drop by an octave due to float round-down
+		MultiOsc moOct = new MultiOsc();
+		moOct.initialize(1, SAMPLE_RATE);
+		Module.Link moOctIn = new Module.Link(moOct, 0);
+		moOctIn.initializeBuffers(1, 1);
+		moOct.input1 = moOctIn;
+		int[] expectedOcts = { 1, 2, 4, 8 };
+		float[] cOctPitches = { 0.12f, 0.24f, 0.48f, 0.96f };
+		for (int i = 0; i < cOctPitches.length; i++) {
+			moOctIn.value[0] = cOctPitches[i];
+			moOct.doEnvelope(0);
+			assertEquals("MultiOsc octave mismatch for p=" + cOctPitches[i],
+					expectedOcts[i], ((int[]) fOscOct.get(moOct))[0]);
+		}
+
+		// 3. Operator: cached frequency updates on octave/pitch/detune/mod2 changes and keyScale updates
+		Operator op = new Operator();
+		op.octave = 4;
+		op.pitch = 0;
+		op.detune = 0;
+		op.keyScale = true;
+		op.initialize(1, SAMPLE_RATE);
+		Module.Link opPitch = new Module.Link(op, 0);
+		opPitch.initializeBuffers(1, 1);
+		opPitch.value[0] = 0.25f;
+		op.mod2 = opPitch;
+		java.lang.reflect.Field fOpFreq = Operator.class.getDeclaredField("fp_freq1");
+		java.lang.reflect.Field fOpKf = Operator.class.getDeclaredField("cachedKeyfactor");
+		fOpFreq.setAccessible(true);
+		fOpKf.setAccessible(true);
+
+		op.doEnvelope(0);
+		int freqA = ((int[]) fOpFreq.get(op))[0];
+		float kfA = ((float[]) fOpKf.get(op))[0];
+		assertEquals(1.0f - (float) Math.sqrt(0.25f * 0.9f), kfA, 1e-6f);
+
+		op.pitch = 12;
+		op.doEnvelope(0);
+		int freqB = ((int[]) fOpFreq.get(op))[0];
+		assertTrue("Operator fp_freq1 should double for +12 semitones", Math.abs(freqB - freqA * 2) <= 2);
+
+		opPitch.value[0] = 0.64f;
+		op.doEnvelope(0);
+		float kfB = ((float[]) fOpKf.get(op))[0];
+		assertEquals(1.0f - (float) Math.sqrt(0.64f * 0.9f), kfB, 1e-6f);
+
+		// 4. Compressor, Keyboard, and Amp cache updates when parameters change
+		Compressor comp = new Compressor();
+		comp.delay = 0.2;
+		comp.initialize(2, SAMPLE_RATE);
+		java.lang.reflect.Field fDelay = Compressor.class.getDeclaredField("fdelay");
+		fDelay.setAccessible(true);
+		comp.doEnvelope(0);
+		assertEquals((float) Math.pow(0.2, 0.001), fDelay.getFloat(comp), 1e-6f);
+		comp.delay = 0.8;
+		comp.doEnvelope(0);
+		assertEquals((float) Math.pow(0.8, 0.001), fDelay.getFloat(comp), 1e-6f);
+
+		Amp amp = new Amp();
+		amp.tone = 0.25;
+		amp.initialize(2, SAMPLE_RATE);
+		java.lang.reflect.Field fTone2 = Amp.class.getDeclaredField("tone2");
+		fTone2.setAccessible(true);
+		amp.doEnvelope(0);
+		assertEquals(0.5f, fTone2.getFloat(amp), 1e-6f);
+		amp.tone = 0.64;
+		amp.doEnvelope(0);
+		assertEquals(0.8f, fTone2.getFloat(amp), 1e-6f);
+
+		Keyboard kb = new Keyboard();
+		kb.voices = 2;
+		kb.portamento = 0.5;
+		kb.initialize(2, SAMPLE_RATE);
+		java.lang.reflect.Field fPort = Keyboard.class.getDeclaredField("fPortamento");
+		fPort.setAccessible(true);
+		kb.doEnvelope(0);
+		assertEquals((float) Math.pow(0.5, 250.0 / Instrument.ENVELOPE_RATE), fPort.getFloat(kb), 1e-6f);
+		kb.portamento = 0.8;
+		kb.doEnvelope(0);
+		assertEquals((float) Math.pow(0.8, 250.0 / Instrument.ENVELOPE_RATE), fPort.getFloat(kb), 1e-6f);
+	}
 }

@@ -41,6 +41,10 @@ public class Compressor extends Module {
 	public void initialize(int voices, int sampleRate) {
 		super.initialize(voices, sampleRate);
 		this.voices = voices;
+		lastDelay = delay;
+		fdelay = (float) Math.pow(delay, 0.001);
+		famount = (float) amount;
+		fgain = (float) gain;
 		if (amountCC == null) {
 			amountCC = new CC();
 			delayCC = new CC();
@@ -49,12 +53,19 @@ public class Compressor extends Module {
 	}
 
 	transient float fdelay, famount, fmax, fgain;
+	private transient double lastDelay = Double.NaN;
 
 	@Override
 	public void doEnvelope(int voice) {
-		fdelay = (float)Math.pow(delay, 0.001);
-		famount = (float)amount;
-		fgain = (float)gain;
+		if (voice == 0) {
+			double currentDelay = delay;
+			if (currentDelay != lastDelay) {
+				lastDelay = currentDelay;
+				fdelay = (float) Math.pow(currentDelay, 0.001);
+			}
+			famount = (float) amount;
+			fgain = (float) gain;
+		}
 	}
 
 	@Override

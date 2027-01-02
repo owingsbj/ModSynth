@@ -67,14 +67,24 @@ public class Amp extends Module {
 			distortionCC = new CC();
 		}
 		distortionCC.setRangeLimits(0, 1);
+		lastTone = tone;
+		tone2 = Math.min((float) Math.sqrt(tone), 0.99f);
+		fvolume = (float) (volume * (overdrive + 1.0));
 	}
 
 	private transient float fvolume;
+	private transient double lastTone = Double.NaN;
 
 	@Override
 	public void doEnvelope(int voice) {
-		tone2 = Math.min((float) Math.sqrt(tone), 0.99f);
-		fvolume = (float) (volume * (overdrive + 1.0));
+		if (voice == 0) {
+			double currentTone = tone;
+			if (currentTone != lastTone) {
+				lastTone = currentTone;
+				tone2 = Math.min((float) Math.sqrt(currentTone), 0.99f);
+			}
+			fvolume = (float) (volume * (overdrive + 1.0));
+		}
 	}
 
 	@Override

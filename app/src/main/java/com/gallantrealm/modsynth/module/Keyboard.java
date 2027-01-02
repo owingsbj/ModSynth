@@ -419,9 +419,13 @@ public class Keyboard extends Module {
 		} else if (legato && voices == 0) {
 			legato = false;
 		}
+		lastPortamento = portamento;
+		fPortamento = (portamento >= 0.01) ? (float) Math.pow(portamento, PORTAMENTO_RATE) : 0.0f;
 	}
 
 	private static final double PORTAMENTO_RATE = 250.0 / Instrument.ENVELOPE_RATE;
+	private transient double lastPortamento = Double.NaN;
+	private transient float fPortamento;
 
 	@Override
 	public void doEnvelope(int voice) {
@@ -443,10 +447,15 @@ public class Keyboard extends Module {
 			output2.value[voice] = 0.0f;
 		}
 		justReleased[voice] = false;
-		if (portamento < 0.01 || (voices == 1 && !sliding)) {
+		double currentPortamento = portamento;
+		if (currentPortamento < 0.01 || (voices == 1 && !sliding)) {
 			glideLevel[voice] = preLevel[voice];
 		} else {
-			float p = (float) Math.pow(portamento, PORTAMENTO_RATE);
+			if (currentPortamento != lastPortamento) {
+				lastPortamento = currentPortamento;
+				fPortamento = (float) Math.pow(currentPortamento, PORTAMENTO_RATE);
+			}
+			float p = fPortamento;
 			glideLevel[voice] = glideLevel[voice] * p + preLevel[voice] * (1.0f - p);
 		}
 		output1.value[voice] = glideLevel[voice] + bend * pitchBendRange / 100.0f;

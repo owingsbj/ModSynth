@@ -333,10 +333,13 @@ public class Oscillator extends Module {
 		this.duty = duty;
 	}
 
+	private transient float nyquistOctavePos;
+
 	@Override
 	public void initialize(int voices, int sampleRate) {
 		super.initialize(voices, sampleRate);
 		wavesizeDivSamplerate = (double) WAVE_SIZE / (double) sampleRate;
+		nyquistOctavePos = (sampleRate > 0) ? (frequencyToPitch(sampleRate * 0.5f) * NOTES_PER_VOLT / 12.0f) : 0.0f;
 		fp_freq1 = new int[voices];
 		fp_phase1 = new int[voices];
 		waveOctave = new int[voices];
@@ -374,14 +377,25 @@ public class Oscillator extends Module {
 		float newPitch = (float) ((octave * 12 + pitch + detune / 100.0) / NOTES_PER_VOLT + (input1 != null ? input1.value[voice] : 0));
 		if (newPitch != lastPitch[voice]) {
 			lastPitch[voice] = newPitch;
+			float maxFreq = sampleRate * 0.5f;
 			float frequency = pitchToFrequency(newPitch);
-			frequency = Math.max(0.0f, Math.min(frequency, sampleRate / 2.0f));
+			float octPos;
+			if (frequency > maxFreq) {
+				frequency = maxFreq;
+				octPos = nyquistOctavePos;
+			} else {
+				if (frequency < 0.0f) {
+					frequency = 0.0f;
+				}
+				octPos = newPitch * NOTES_PER_VOLT / 12.0f;
+			}
 			fp_freq1[voice] = (int) (wavesizeDivSamplerate * frequency * K64);
-			waveOctave[voice] = (int) FastMath.max(0, FastMath.min(MAX_OCTAVE - 1, frequencyToPitch(frequency) * NOTES_PER_VOLT / 12));
-			if (waveOctave[voice] >= MAX_OCTAVE - 1) {
+			int oct = (int) Math.max(0.0f, Math.min(MAX_OCTAVE - 1, octPos));
+			waveOctave[voice] = oct;
+			if (oct >= MAX_OCTAVE - 1) {
 				waveOctaveWeight[voice] = 0.0f;
 			} else {
-				waveOctaveWeight[voice] = Math.max(0.0f, frequencyToPitch(frequency) * NOTES_PER_VOLT / 12.0f) - waveOctave[voice];
+				waveOctaveWeight[voice] = Math.max(0.0f, octPos) - oct;
 			}
 		}
 		if (voice == 0) {

@@ -38,42 +38,46 @@ public class MultiOsc extends Oscillator {
 			fp_phase5[i] = (int) (30000000000.0 * Math.random());
 		}
 		lastChorusWidth = new double[voices];
+		for (int v = 0; v < voices; v++) {
+			lastChorusWidth[v] = Double.NaN;
+		}
+		updateChorusRatios(chorusWidth);
 		if (chorusWidthCC == null) {
 			chorusWidthCC = new CC();
 		}
 	}
 
-	private transient float foctave, fpitch, fdetune, fchorusWidth;
+	private transient double cachedChorusWidth = Double.NaN;
+	private transient double ratio2, ratio3, ratio4, ratio5;
+
+	private void updateChorusRatios(double width) {
+		double cw = width / 1200.0;
+		ratio2 = Math.pow(2.0, -5.0 * cw);
+		ratio3 = Math.pow(2.0, 7.0 * cw);
+		ratio4 = Math.pow(2.0, -11.0 * cw);
+		ratio5 = Math.pow(2.0, 13.0 * cw);
+		cachedChorusWidth = width;
+	}
 
 	@Override
 	public void doEnvelope(int voice) {
 		float newPitch = (float) ((octave * 12 + pitch + detune / 100.0) / NOTES_PER_VOLT + (input1 != null ? input1.value[voice] : 0));
-		if (newPitch != lastPitch[voice] || lastChorusWidth[voice] != chorusWidth) {
+		double currentChorusWidth = chorusWidth;
+		if (newPitch != lastPitch[voice] || lastChorusWidth[voice] != currentChorusWidth) {
 			lastPitch[voice] = newPitch;
-			lastChorusWidth[voice] = chorusWidth;
-			foctave = (float) octave;
-			fpitch = (float) pitch;
-			fdetune = (float) detune;
-			fchorusWidth = (float) chorusWidth;
-			float frequency, frequency2, frequency3, frequency4, frequency5;
-			float value;
-			if (input1 != null) {
-				value = input1.value[voice];
-			} else {
-				value = 0;
+			lastChorusWidth[voice] = currentChorusWidth;
+			if (currentChorusWidth != cachedChorusWidth) {
+				updateChorusRatios(currentChorusWidth);
 			}
-			float f = pitchToFrequency(value);
-			frequency = (float) Math.pow(2, foctave + fpitch / 12.0f + fdetune / 12.0f / 100.0f) * f;
-			frequency2 = (float) Math.pow(2, foctave + fpitch / 12.0f + (fdetune - 5.0f * fchorusWidth) / 12.0f / 100.0f) * f;
-			frequency3 = (float) Math.pow(2, foctave + fpitch / 12.0f + (fdetune + 7.0f * fchorusWidth) / 12.0f / 100.0f) * f;
-			frequency4 = (float) Math.pow(2, foctave + fpitch / 12.0f + (fdetune - 11.0f * fchorusWidth) / 12.0f / 100.0f) * f;
-			frequency5 = (float) Math.pow(2, foctave + fpitch / 12.0f + (fdetune + 13.0f * fchorusWidth) / 12.0f / 100.0f) * f;
-			fp_freq1[voice] = (int) (wavesizeDivSamplerate * frequency * K64);
-			fp_freq2[voice] = (int) (wavesizeDivSamplerate * frequency2 * K64);
-			fp_freq3[voice] = (int) (wavesizeDivSamplerate * frequency3 * K64);
-			fp_freq4[voice] = (int) (wavesizeDivSamplerate * frequency4 * K64);
-			fp_freq5[voice] = (int) (wavesizeDivSamplerate * frequency5 * K64);
-			waveOctave[voice] = (int) Math.max(0, Math.min(MAX_OCTAVE - 1, frequencyToPitch(frequency) * NOTES_PER_VOLT / 12));
+			float frequency = pitchToFrequency(newPitch);
+			double baseFreq = wavesizeDivSamplerate * frequency * K64;
+			fp_freq1[voice] = (int) baseFreq;
+			fp_freq2[voice] = (int) (baseFreq * ratio2);
+			fp_freq3[voice] = (int) (baseFreq * ratio3);
+			fp_freq4[voice] = (int) (baseFreq * ratio4);
+			fp_freq5[voice] = (int) (baseFreq * ratio5);
+			int oct = (int) (newPitch * NOTES_PER_VOLT / 12.0f);
+			waveOctave[voice] = (oct < 0) ? 0 : ((oct >= MAX_OCTAVE) ? (MAX_OCTAVE - 1) : oct);
 		}
 	}
 
