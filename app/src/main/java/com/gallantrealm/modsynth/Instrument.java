@@ -52,7 +52,19 @@ public class Instrument extends AbstractInstrument {
 	transient int blockSize = 1;
 	transient int blockIndex = 1;
 	transient volatile int voiceCount = 1;
+	transient volatile int pendingEnvelopeTicks;
 	transient Output outputModule;
+
+	private static final int EVENT_QUEUE_CAPACITY = 256;
+	private transient Object noteEventLock;
+	private transient boolean[] pendingEventPress;
+	private transient int[] pendingEventNote;
+	private transient float[] pendingEventVelocity;
+	private transient int pendingEventHead;
+	private transient int pendingEventCount;
+	private transient boolean[] drainEventPress;
+	private transient int[] drainEventNote;
+	private transient float[] drainEventVelocity;
 
 
 	private synchronized void orderModules() {
@@ -173,6 +185,12 @@ public class Instrument extends AbstractInstrument {
 		if (selectedModule == removeModule) {
 			selectedModule = null;
 		}
+		if (keyboardModule == removeModule) {
+			keyboardModule = getKeyboardModule();
+			if (keyboardModule == null) {
+				clearPendingNoteEvents();
+			}
+		}
 		updateVoiceCount();
 		dirty = true;
 	}
@@ -216,6 +234,7 @@ public class Instrument extends AbstractInstrument {
 	public synchronized void setEditing(boolean edit) {
 		if (edit) {
 			this.editing = true;
+			clearPendingNoteEvents();
 		} else {
 			// Reinitialize before clearing editing so lock-free audio-thread reads of
 			// isEditing() never observe false while module state is being rebuilt.
@@ -338,6 +357,16 @@ public class Instrument extends AbstractInstrument {
 					: SAMPLERATE_DIV_ENVELOPERATE;
 			blockIndex = blockSize;
 			t = 0;
+			if (noteEventLock == null) {
+				noteEventLock = new Object();
+				pendingEventPress = new boolean[EVENT_QUEUE_CAPACITY];
+				pendingEventNote = new int[EVENT_QUEUE_CAPACITY];
+				pendingEventVelocity = new float[EVENT_QUEUE_CAPACITY];
+				drainEventPress = new boolean[EVENT_QUEUE_CAPACITY];
+				drainEventNote = new int[EVENT_QUEUE_CAPACITY];
+				drainEventVelocity = new float[EVENT_QUEUE_CAPACITY];
+			}
+			clearPendingNoteEvents();
 			int activeVoices = getVoices();
 			for (int m = 0; m < modules.size(); m++) {
 				modules.get(m).prepareVoices(activeVoices);
@@ -353,11 +382,12 @@ public class Instrument extends AbstractInstrument {
 	public synchronized void terminate() {
 		Log.d("Instrument", ">>terminate");
 		if (initialized) {
+			initialized = false;
+			clearPendingNoteEvents();
 			for (int m = 0; m < modules.size(); m++) {
 				Module module = modules.get(m);
 				module.terminate();
 			}
-			initialized = false;
 		}
 		Log.d("Instrument", "<<terminate");
 	}
@@ -382,6 +412,9 @@ public class Instrument extends AbstractInstrument {
 		if (initialized) {
 			if (keyboardModule == null) {
 				return true;  // assume always sounding for headless
+			}
+			if (!editing && outputModule != null && pendingEnvelopeTicks > 0) {
+				return true;
 			}
 			for (int m = 0; m < modules.size(); m++) {
 				if (modules.get(m).isSounding()) {
@@ -468,22 +501,83 @@ public class Instrument extends AbstractInstrument {
 		return false;
 	}
 	
-	@Override
-	public void notePress(int note, float velocity) {
-		if (keyboardModule != null) {
-			keyboardModule.notePress(note, velocity);
-			doEnvelopes(); // for immediate response
-			doEnvelopes();
+	private void clearPendingNoteEvents() {
+		Object lock = this.noteEventLock;
+		if (lock != null) {
+			synchronized (lock) {
+				pendingEventHead = 0;
+				pendingEventCount = 0;
+				pendingEnvelopeTicks = 0;
+			}
+		} else {
+			pendingEnvelopeTicks = 0;
+		}
+	}
+
+	private void enqueueNoteEvent(boolean press, int note, float velocity) {
+		if (!initialized || editing) {
+			return;
+		}
+		Object lock = this.noteEventLock;
+		if (lock == null) {
+			return;
+		}
+		synchronized (lock) {
+			if (!initialized || editing || keyboardModule == null) {
+				return;
+			}
+			int writeIdx;
+			if (pendingEventCount < EVENT_QUEUE_CAPACITY) {
+				writeIdx = (pendingEventHead + pendingEventCount) % EVENT_QUEUE_CAPACITY;
+				pendingEventCount++;
+			} else {
+				if (!press) {
+					for (int i = EVENT_QUEUE_CAPACITY - 1; i >= 0; i--) {
+						int idx = (pendingEventHead + i) % EVENT_QUEUE_CAPACITY;
+						if (pendingEventNote[idx] == note) {
+							if (!pendingEventPress[idx]) {
+								return;
+							}
+							break;
+						}
+					}
+				}
+				// Queue full: evict the oldest queued notePress so a noteRelease is never lost
+				int evictOffset = -1;
+				for (int i = 0; i < EVENT_QUEUE_CAPACITY; i++) {
+					int idx = (pendingEventHead + i) % EVENT_QUEUE_CAPACITY;
+					if (pendingEventPress[idx]) {
+						evictOffset = i;
+						break;
+					}
+				}
+				if (evictOffset > 0) {
+					for (int i = evictOffset; i > 0; i--) {
+						int dst = (pendingEventHead + i) % EVENT_QUEUE_CAPACITY;
+						int src = (pendingEventHead + i - 1) % EVENT_QUEUE_CAPACITY;
+						pendingEventPress[dst] = pendingEventPress[src];
+						pendingEventNote[dst] = pendingEventNote[src];
+						pendingEventVelocity[dst] = pendingEventVelocity[src];
+					}
+				}
+				pendingEventHead = (pendingEventHead + 1) % EVENT_QUEUE_CAPACITY;
+				writeIdx = (pendingEventHead + EVENT_QUEUE_CAPACITY - 1) % EVENT_QUEUE_CAPACITY;
+			}
+			pendingEventPress[writeIdx] = press;
+			pendingEventNote[writeIdx] = note;
+			pendingEventVelocity[writeIdx] = velocity;
+			pendingEnvelopeTicks = pendingEventCount * 2;
 		}
 	}
 
 	@Override
+	public void notePress(int note, float velocity) {
+		enqueueNoteEvent(true, note, velocity);
+	}
+
+	@Override
 	public void noteRelease(int note) {
-		if (keyboardModule != null) {
-			keyboardModule.noteRelease(note);
-			doEnvelopes(); // for immediate response
-			doEnvelopes();
-		}
+		enqueueNoteEvent(false, note, 0.0f);
 	}
 
 	@Override
@@ -537,8 +631,73 @@ public class Instrument extends AbstractInstrument {
 		return blockSize;
 	}
 
+	boolean flushPendingEnvelopes() {
+		Object lock = this.noteEventLock;
+		int eventCount = 0;
+		int extraTicks;
+		if (lock != null) {
+			synchronized (lock) {
+				if (pendingEventCount == 0 && pendingEnvelopeTicks <= 0) {
+					return false;
+				}
+				eventCount = pendingEventCount;
+				for (int i = 0; i < eventCount; i++) {
+					int idx = (pendingEventHead + i) % EVENT_QUEUE_CAPACITY;
+					drainEventPress[i] = pendingEventPress[idx];
+					drainEventNote[i] = pendingEventNote[idx];
+					drainEventVelocity[i] = pendingEventVelocity[idx];
+				}
+				extraTicks = Math.max(0, pendingEnvelopeTicks - eventCount * 2);
+				pendingEventHead = 0;
+				pendingEventCount = 0;
+				pendingEnvelopeTicks = 0;
+			}
+		} else {
+			int pending = pendingEnvelopeTicks;
+			if (pending <= 0) {
+				return false;
+			}
+			pendingEnvelopeTicks = 0;
+			extraTicks = pending;
+		}
+
+		int voices = this.voiceCount;
+		Keyboard kb = this.keyboardModule;
+		Module[] envMods = this.envelopeModules;
+		int envModCount = this.envelopeModuleCount;
+		for (int e = 0; e < eventCount; e++) {
+			if (kb != null) {
+				if (drainEventPress[e]) {
+					kb.notePress(drainEventNote[e], drainEventVelocity[e]);
+				} else {
+					kb.noteRelease(drainEventNote[e]);
+				}
+			}
+			for (int p = 0; p < 2; p++) {
+				for (int m = 0; m < envModCount; m++) {
+					Module module = envMods[m];
+					for (int voice = 0; voice < voices; voice++) {
+						module.doEnvelope(voice);
+					}
+				}
+			}
+		}
+		for (int p = 0; p < extraTicks; p++) {
+			for (int m = 0; m < envModCount; m++) {
+				Module module = envMods[m];
+				for (int voice = 0; voice < voices; voice++) {
+					module.doEnvelope(voice);
+				}
+			}
+		}
+		return true;
+	}
+
 	private void generateBlock(int frames) {
 		int voices = this.voiceCount;
+		if (flushPendingEnvelopes()) {
+			t = 0;
+		}
 		int eLinkCount = envelopeOnlyLinks.length;
 		for (int i = 0; i < eLinkCount; i++) {
 			envelopeOnlyLinks[i].syncBlockFromValue(voices, frames);

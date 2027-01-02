@@ -54,6 +54,7 @@ public class BlockSynthesisTest {
 		float[] out = new float[totalSamples * 2];
 		int envDiv = Math.max(1, SAMPLE_RATE / Instrument.ENVELOPE_RATE);
 		int t = 0;
+		inst.flushPendingEnvelopes();
 		for (int i = 0; i < totalSamples; i++) {
 			int voices = inst.voiceCount;
 			t++;
@@ -2971,5 +2972,295 @@ public class BlockSynthesisTest {
 		kb.portamento = 0.8;
 		kb.doEnvelope(0);
 		assertEquals((float) Math.pow(0.8, 250.0 / Instrument.ENVELOPE_RATE), fPort.getFloat(kb), 1e-6f);
+	}
+
+	@Test
+	public void testNotePressReleaseDeferEnvelopesToAudioThread() {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		kb.voices = 2;
+		EnvelopeSpyModule spy = new EnvelopeSpyModule(true);
+		Output out = new Output();
+		inst.modules.add(kb);
+		inst.modules.add(spy);
+		inst.modules.add(out);
+		inst.initialize(SAMPLE_RATE);
+
+		// notePress must not invoke doEnvelope() synchronously on the caller thread
+		inst.notePress(36, 0.9f);
+		assertEquals("notePress should not call doEnvelope synchronously", 0, spy.envelopeCalls);
+		assertEquals(2, inst.pendingEnvelopeTicks);
+
+		// First generate() flushes the 2 pending envelope ticks on the audio thread
+		float[] sample = new float[2];
+		inst.generate(sample);
+		assertEquals(0, inst.pendingEnvelopeTicks);
+		assertEquals("Audio thread should run 2 immediate ticks + 1 block-end tick (x2 voices)", 6, spy.envelopeCalls);
+		assertTrue("Keyboard gate output should be active immediately on block 0", kb.output2.value[0] > 0.0f);
+
+		// noteRelease must also defer to the audio thread
+		spy.envelopeCalls = 0;
+		inst.noteRelease(36);
+		assertEquals("noteRelease should not call doEnvelope synchronously", 0, spy.envelopeCalls);
+		assertEquals(2, inst.pendingEnvelopeTicks);
+
+		// Advance to next block boundary so generateBlock() runs
+		for (int i = 1; i < inst.getBlockSize(); i++) {
+			inst.generate(sample);
+		}
+		inst.generate(sample);
+		assertEquals(0, inst.pendingEnvelopeTicks);
+		assertEquals("Keyboard gate output should drop to 0 on release block", 0.0f, kb.output2.value[0], 0.0f);
+		assertTrue("Audio thread should have run pending release ticks", spy.envelopeCalls >= 4);
+	}
+
+	@Test
+	public void testIsSoundingStaysTrueUntilDeferredReleaseFlushesOnSilentSustain() {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		Envelope env = new Envelope();
+		env.attack = 0.0;
+		env.decay = 0.01;
+		env.sustain = 0.0;
+		env.release = 0.05;
+		Oscillator osc = new Oscillator();
+		Amp amp = new Amp();
+		Output out = new Output();
+
+		env.input1 = kb.output2;
+		osc.input1 = kb.output1;
+		amp.input1 = osc.output1;
+		amp.mod1 = env.output1;
+		out.input1 = amp.output1;
+		out.input2 = amp.output1;
+		inst.modules.addAll(Arrays.asList(kb, env, osc, amp, out));
+		inst.initialize(SAMPLE_RATE);
+
+		float[] sample = new float[2];
+		// Simulate MySynth idle callbacks (>100 isSounding() checks while silent) before playing
+		for (int c = 0; c < 105; c++) {
+			if (inst.isSounding()) {
+				inst.generate(sample);
+			}
+		}
+		assertFalse("Idle instrument should not be sounding", inst.isSounding());
+
+		inst.notePress(36, 0.9f);
+		// Run long enough for decay to reach sustain=0 while MySynth checks isSounding() each block
+		for (int b = 0; b < 1000; b++) {
+			assertTrue(inst.isSounding());
+			for (int s = 0; s < inst.getBlockSize(); s++) {
+				inst.generate(sample);
+			}
+		}
+		// Advance mid-block so flush requires multiple generate() calls across block boundary
+		inst.generate(sample);
+		assertFalse("Output should be quiet after decaying to zero sustain", out.isSounding());
+		assertFalse("Envelope should not be releasing while key is still held", env.isSounding());
+		assertTrue("Keyboard gate must still be high before release", kb.output2.value[0] > 0.0f);
+
+		// Releasing the decayed note must keep inst.isSounding() true until generateBlock() flushes gate to 0
+		inst.noteRelease(36);
+		assertTrue("Instrument must report isSounding() while release ticks are pending", inst.isSounding());
+
+		int safetyLimit = inst.getBlockSize() * 4;
+		int generated = 0;
+		while (inst.isSounding() && generated < safetyLimit) {
+			inst.generate(sample);
+			generated++;
+		}
+		assertEquals("Pending ticks must be flushed via isSounding()-gated generate()", 0, inst.pendingEnvelopeTicks);
+		assertEquals("Keyboard gate must drop to 0 after deferred release flushes", 0.0f, kb.output2.value[0], 0.0f);
+		assertFalse("Instrument should stop sounding once silent release is flushed", inst.isSounding());
+	}
+
+	@Test
+	public void testStaccatoPressAndReleaseBeforeGeneratePreservesNoteTrigger() {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		Envelope env = new Envelope();
+		env.attack = 0.0;
+		env.decay = 0.2;
+		env.sustain = 0.0;
+		env.release = 0.2;
+		Oscillator osc = new Oscillator();
+		osc.waveForm = Oscillator.WaveForm.SAWTOOTH_WAVE;
+		Amp amp = new Amp();
+		Output out = new Output();
+		EnvelopeSpyModule spy = new EnvelopeSpyModule(true);
+
+		env.input1 = kb.output2;
+		osc.input1 = kb.output1;
+		amp.input1 = osc.output1;
+		amp.mod1 = env.output1;
+		out.input1 = amp.output1;
+		out.input2 = amp.output1;
+		inst.modules.addAll(Arrays.asList(kb, env, osc, amp, spy, out));
+		inst.initialize(SAMPLE_RATE);
+
+		// Drain initial quiet cycles via isSounding() checks (matching MySynth audio loop) until idle
+		float[] sample = new float[2];
+		for (int c = 0; c < 105; c++) {
+			if (inst.isSounding()) {
+				inst.generate(sample);
+			}
+		}
+		assertFalse("Idle instrument should not be sounding", inst.isSounding());
+		spy.envelopeCalls = 0;
+
+		// Back-to-back press and release arriving in the same MIDI packet / between audio blocks
+		inst.notePress(48, 0.9f);
+		inst.noteRelease(48);
+		assertEquals("Caller thread must not invoke doEnvelope()", 0, spy.envelopeCalls);
+		assertEquals(4, inst.pendingEnvelopeTicks);
+		assertTrue("Instrument must report isSounding() so audio thread wakes up for staccato event", inst.isSounding());
+
+		float peak = 0.0f;
+		for (int i = 0; i < inst.getBlockSize() * 10; i++) {
+			assertTrue("Instrument should remain sounding during release tail", inst.isSounding());
+			inst.generate(sample);
+			peak = Math.max(peak, Math.max(Math.abs(sample[0]), Math.abs(sample[1])));
+		}
+		assertEquals(0, inst.pendingEnvelopeTicks);
+		assertEquals("Gate must finish at 0 after staccato press+release", 0.0f, kb.output2.value[0], 0.0f);
+		assertTrue("Staccato press+release before generate() must produce audible release tail, peak=" + peak, peak > 0.05f);
+	}
+
+	@Test
+	public void testNoteEventsGuardedByLifecycleAndConcurrentWithAudioThread() throws Exception {
+		Instrument inst = new Instrument();
+		Keyboard kb = new Keyboard();
+		kb.voices = 4;
+		Envelope env = new Envelope();
+		env.attack = 0.0;
+		env.sustain = 0.5;
+		env.release = 0.02;
+		Oscillator osc = new Oscillator();
+		Amp amp = new Amp();
+		Output out = new Output();
+
+		env.input1 = kb.output2;
+		osc.input1 = kb.output1;
+		amp.input1 = osc.output1;
+		amp.mod1 = env.output1;
+		out.input1 = amp.output1;
+		out.input2 = amp.output1;
+		inst.modules.addAll(Arrays.asList(kb, env, osc, amp, out));
+
+		// Before initialize(), note events must be ignored
+		inst.notePress(36, 0.9f);
+		inst.noteRelease(36);
+		assertEquals(0, inst.pendingEnvelopeTicks);
+
+		inst.initialize(SAMPLE_RATE);
+
+		// Entering edit mode must clear pending events and reject incoming MIDI/UI note events
+		inst.notePress(36, 0.9f);
+		assertEquals(2, inst.pendingEnvelopeTicks);
+		inst.setEditing(true);
+		assertEquals(0, inst.pendingEnvelopeTicks);
+		inst.notePress(40, 0.8f);
+		inst.noteRelease(40);
+		assertEquals(0, inst.pendingEnvelopeTicks);
+		inst.setEditing(false);
+
+		// Concurrent UI + MIDI note events against continuous audio-thread synthesis
+		final AtomicBoolean running = new AtomicBoolean(true);
+		final AtomicReference<Throwable> error = new AtomicReference<>();
+
+		Thread producerA = new Thread(() -> {
+			try {
+				for (int i = 0; i < 500; i++) {
+					int note = 36 + (i % 12);
+					inst.notePress(note, 0.8f);
+					inst.noteRelease(note);
+				}
+			} catch (Throwable t) {
+				error.compareAndSet(null, t);
+			}
+		});
+		Thread producerB = new Thread(() -> {
+			try {
+				for (int i = 0; i < 500; i++) {
+					int note = 48 + (i % 12);
+					inst.notePress(note, 0.7f);
+					inst.noteRelease(note);
+				}
+			} catch (Throwable t) {
+				error.compareAndSet(null, t);
+			}
+		});
+		Thread audioThread = new Thread(() -> {
+			try {
+				float[] sample = new float[2];
+				while (running.get() || inst.pendingEnvelopeTicks > 0) {
+					inst.generate(sample);
+					if (Float.isNaN(sample[0]) || Float.isNaN(sample[1])
+							|| Float.isInfinite(sample[0]) || Float.isInfinite(sample[1])) {
+						throw new AssertionError("Invalid audio sample: " + sample[0] + ", " + sample[1]);
+					}
+				}
+			} catch (Throwable t) {
+				error.compareAndSet(null, t);
+			}
+		});
+
+		audioThread.start();
+		producerA.start();
+		producerB.start();
+		producerA.join(5000);
+		producerB.join(5000);
+		running.set(false);
+		audioThread.join(5000);
+
+		if (error.get() != null) {
+			throw new AssertionError("Concurrent note/audio failure", error.get());
+		}
+		// Flush one more block in case the last event arrived after audioThread's loop check
+		float[] sample = new float[2];
+		for (int i = 0; i <= inst.getBlockSize(); i++) {
+			inst.generate(sample);
+		}
+		assertEquals(0, inst.pendingEnvelopeTicks);
+		for (int v = 0; v < 4; v++) {
+			assertEquals("All voices should be released after paired press/release stress test",
+					0.0f, kb.output2.value[v], 0.0f);
+		}
+
+		// terminate() must clear pending events and reject subsequent note events
+		inst.notePress(60, 1.0f);
+		assertEquals(2, inst.pendingEnvelopeTicks);
+		inst.terminate();
+		assertEquals(0, inst.pendingEnvelopeTicks);
+		inst.notePress(60, 1.0f);
+		assertEquals(0, inst.pendingEnvelopeTicks);
+	}
+
+	@Test
+	public void testCrusherDoSynthesisDoesNotSkipHigherVoices() throws Exception {
+		Crusher crusher = new Crusher();
+		crusher.level = 0.0;
+		crusher.rate = 0.5;
+		crusher.modulation = 0.0;
+		crusher.initialize(2, SAMPLE_RATE);
+		crusher.doEnvelope(0);
+
+		Module.Link in = new Module.Link(crusher, 0);
+		in.initializeBuffers(2, 1);
+		in.value[0] = 0.5f;
+		in.value[1] = 0.7f;
+		crusher.input1 = in;
+		crusher.output1.initializeBuffers(2, 1);
+
+		java.lang.reflect.Field fRateCount = Crusher.class.getDeclaredField("rateCount");
+		fRateCount.setAccessible(true);
+		float[] rc = (float[]) fRateCount.get(crusher);
+		// Voice 0 stays below 1.0 (0.0 + 0.5 < 1.0), voice 1 crosses 1.0 (0.6 + 0.5 >= 1.0)
+		rc[0] = 0.0f;
+		rc[1] = 0.6f;
+
+		crusher.doSynthesis(0, 1);
+		assertEquals("Voice 0 should hold its previous output", 0.0f, crusher.output1.value[0], 0.0f);
+		assertTrue("Voice 1 must still be processed even when voice 0 skips", crusher.output1.value[1] > 0.5f);
 	}
 }
