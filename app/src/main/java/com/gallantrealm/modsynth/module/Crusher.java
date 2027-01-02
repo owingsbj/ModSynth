@@ -79,7 +79,7 @@ public class Crusher extends Module {
 				rateCount[voice] += (1.0 - rate);
 			}
 			if (rateCount[voice] < 1.0) {
-				return;
+				continue;
 			}
 			rateCount[voice] -= 1.0;
 			float input;
